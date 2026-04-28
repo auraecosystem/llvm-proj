@@ -710,21 +710,23 @@ public:
 
       if (type->isHalfType() &&
           !cgf.getContext().getLangOpts().NativeHalfType) {
-        cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec half");
-        return {};
+        // Another special case: half FP increment should be done via float. If
+        // the input isn't already half, it may be i16.
+        mlir::Value fp16Input =
+            builder.createBitcast(input, builder.getFp16Ty());
+        value = builder.createFloatingCast(fp16Input, builder.getSingleTy());
       }
 
-      if (mlir::isa<cir::SingleType, cir::DoubleType, cir::LongDoubleType>(
-              value.getType())) {
-        mlir::Location loc = cgf.getLoc(e->getExprLoc());
-        auto fpType = mlir::cast<cir::FPTypeInterface>(value.getType());
-        mlir::Value amount = builder.getConstFP(
-            loc, value.getType(), llvm::APFloat(fpType.getFloatSemantics(), 1));
-        value = e->isIncrementOp() ? builder.createFAdd(loc, value, amount)
-                                   : builder.createFSub(loc, value, amount);
-      } else {
-        cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec other fp type");
-        return {};
+      // Create the inc/dec operation.
+      // NOTE(CIR): clang calls CreateAdd but folds this to a unary op
+      assert(!::cir::MissingFeatures::isPPC_FP128Ty());
+      value = emitIncOrDec(e, value, /*nsw=*/false);
+
+      if (type->isHalfType() &&
+          !cgf.getContext().getLangOpts().NativeHalfType) {
+        mlir::Value fp16Output =
+            builder.createFloatingCast(value, builder.getFp16Ty());
+        value = builder.createBitcast(fp16Output, input.getType());
       }
     } else if (type->isFixedPointType()) {
       cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec other fixed point");
@@ -828,9 +830,16 @@ public:
   mlir::Value emitIncOrDec(const UnaryOperator *e, mlir::Value input,
                            bool nsw = false) {
     mlir::Location loc = cgf.getLoc(e->getSourceRange().getBegin());
-    return e->isIncrementOp()
-               ? builder.createOrFold<cir::IncOp>(loc, input, nsw)
-               : builder.createOrFold<cir::DecOp>(loc, input, nsw);
+    if (cir::isFPOrVectorOfFPType(input.getType())) {
+      auto fpType = mlir::cast<cir::FPTypeInterface>(input.getType());
+      mlir::Value amount = builder.getConstFP(
+          loc, input.getType(), llvm::APFloat(fpType.getFloatSemantics(), 1));
+      return e->isIncrementOp() ? builder.createFAdd(loc, input, amount)
+                                : builder.createFSub(loc, input, amount);
+    } else {
+      return e->isIncrementOp() ? builder.createInc(loc, input, nsw)
+                                : builder.createDec(loc, input, nsw);
+    }
   }
 
   mlir::Value VisitUnaryNot(const UnaryOperator *e) {
