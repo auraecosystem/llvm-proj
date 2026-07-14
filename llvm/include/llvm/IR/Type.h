@@ -298,6 +298,9 @@ public:
   /// Determine if this type could be losslessly bitcast to Ty
   LLVM_ABI bool canLosslesslyBitCastTo(Type *Ty) const;
 
+  /// Return true if this type could be converted to a ptr or <N x ptr>.
+  LLVM_ABI bool canCastToPtrOrVectorPtr() const;
+
   /// Return true if this type is empty, that is, it has no elements or all of
   /// its elements are empty.
   LLVM_ABI bool isEmptyTy() const;
