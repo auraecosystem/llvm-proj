@@ -32,6 +32,7 @@
 #include "llvm/MC/MCInstPrinter.h"
 #include "llvm/MC/MCRegisterInfo.h"
 #include "llvm/MC/MCSymbol.h"
+#include "llvm/Object/ELF.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
@@ -1505,11 +1506,38 @@ Error BinaryFunction::disassemble() {
       for (auto Itr = Relocations.lower_bound(Offset),
                 ItrE = Relocations.lower_bound(Offset + Size);
            Itr != ItrE; ++Itr) {
-        const Relocation &Relocation = Itr->second;
-        MCSymbol *Symbol = Relocation.Symbol;
+        const Relocation &Rel = Itr->second;
+        MCSymbol *Symbol = Rel.Symbol;
+        uint64_t Addend = Rel.Addend;
+        int64_t Value = Rel.Value;
 
-        if (Relocation::isInstructionReference(Relocation.Type)) {
-          uint64_t RefOffset = Relocation.Value - getAddress();
+        if (Relocation::isGOT(Rel.Type)) {
+          for (const auto &KV : Relocations) {
+            const Relocation &LoRel = KV.second;
+            if (!Relocation::isInstructionReference(LoRel.Type))
+              continue;
+            if (LoRel.Value != getAddress() + Offset)
+              continue;
+
+            ErrorOr<uint64_t> HiContents =
+                BC.getUnsignedValueAtAddress(getAddress() + Offset, 4);
+            ErrorOr<uint64_t> LoContents = BC.getUnsignedValueAtAddress(
+                getAddress() + LoRel.Offset,
+                Relocation::getSizeForType(LoRel.Type));
+            assert(HiContents && LoContents &&
+                   "cannot read RISC-V GOT relocation pair");
+
+            Value =
+                Relocation::extractValue(ELF::R_RISCV_PCREL_HI20, *HiContents,
+                                         getAddress() + Offset) +
+                Relocation::extractValue(LoRel.Type, *LoContents,
+                                         getAddress() + LoRel.Offset);
+            break;
+          }
+        }
+
+        if (Relocation::isInstructionReference(Rel.Type)) {
+          uint64_t RefOffset = Rel.Value - getAddress();
           LabelsMapType::iterator LI = InstructionLabels.find(RefOffset);
 
           if (LI == InstructionLabels.end()) {
@@ -1518,21 +1546,19 @@ Error BinaryFunction::disassemble() {
           } else {
             Symbol = LI->second;
           }
+          Addend = 0;
         }
-
-        uint64_t Addend = Relocation.Addend;
 
         // For GOT relocations, create a reference against GOT entry ignoring
         // the relocation symbol.
-        if (Relocation::isGOT(Relocation.Type)) {
-          assert(Relocation::isPCRelative(Relocation.Type) &&
+        if (Relocation::isGOT(Rel.Type)) {
+          assert(Relocation::isPCRelative(Rel.Type) &&
                  "GOT relocation must be PC-relative on RISC-V");
           Symbol = BC.registerNameAtAddress("__BOLT_got_zero", 0, 0, 0);
-          Addend = Relocation.Value + Relocation.Offset + getAddress();
+          Addend = Value + Rel.Offset + getAddress();
         }
-        int64_t Value = Relocation.Value;
         const bool Result = BC.MIB->replaceImmWithSymbolRef(
-            Instruction, Symbol, Addend, Ctx.get(), Value, Relocation.Type);
+            Instruction, Symbol, Addend, Ctx.get(), Value, Rel.Type);
         (void)Result;
         assert(Result && "cannot replace immediate with relocation");
       }
