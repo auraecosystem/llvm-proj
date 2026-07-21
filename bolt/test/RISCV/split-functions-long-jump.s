@@ -8,6 +8,12 @@
 # RUN:   -split-strategy=random2 -bolt-seed=1
 # RUN: llvm-objdump -d %t.bolt | FileCheck %s
 # RUN: llvm-readelf -s %t.bolt | FileCheck --check-prefix=SYMBOLS %s
+# RUN: llvm-mc -triple riscv32 -mattr=+c -filetype=obj -o %t.32.o %s
+# RUN: ld.lld --emit-relocs -e _start -o %t.32.exe %t.32.o
+# RUN: llvm-bolt %t.32.exe -o %t.32.bolt -split-functions \
+# RUN:   -split-strategy=random2 -bolt-seed=1
+# RUN: llvm-objdump -d %t.32.bolt | FileCheck %s
+# RUN: llvm-readelf -s %t.32.bolt | FileCheck --check-prefix=SYMBOLS %s
 
 # CHECK: Disassembly of section .text:
 # CHECK-LABEL: <_start>:
