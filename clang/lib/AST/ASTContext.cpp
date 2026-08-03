@@ -2114,8 +2114,7 @@ bool ASTContext::typeRequiresPreserveAlignUnderPragmaPack(QualType T) const {
   if (Triple.isOSWindows() && Triple.isWindowsMSVCEnvironment()) {
     T = T.getCanonicalType();
     if (const auto *VT = T->getAs<VectorType>()) {
-      return VT->getVectorKind() == VectorKind::Generic &&
-             TI.Width == TI.Align;
+      return VT->getVectorKind() == VectorKind::Generic && TI.Width == TI.Align;
     }
   }
   return false;
@@ -2697,14 +2696,16 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
     break;
   }
 
-  // Mark types that require ABI-correct alignment preservation under pragma pack.
+  // Mark types that require ABI-correct alignment preservation under pragma
+  // pack.
   if (AlignRequirement == AlignRequirementKind::None) {
     const llvm::Triple &Triple = Target->getTriple();
     if (Triple.isOSWindows() && Triple.isWindowsMSVCEnvironment()) {
       // x86_fp80 requires 16-byte alignment for correctness with movaps.
       if (const auto *BT = T->getAs<BuiltinType>()) {
         if (BT->getKind() == BuiltinType::LongDouble &&
-            &Target->getLongDoubleFormat() == &llvm::APFloat::x87DoubleExtended())
+            &Target->getLongDoubleFormat() ==
+                &llvm::APFloat::x87DoubleExtended())
           AlignRequirement = AlignRequirementKind::RequiredByABI;
       }
     }
