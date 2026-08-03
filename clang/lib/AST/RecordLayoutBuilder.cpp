@@ -2066,8 +2066,7 @@ void ItaniumRecordLayoutBuilder::LayoutField(const FieldDecl *D,
   // The maximum field alignment overrides the aligned attribute.
   // However, do not reduce alignment for ABI-required alignments (e.g.,
   // x86_fp80, vector types) which must be preserved for correctness.
-  // On Windows, check if the field type is a vector with standard SIMD
-  // alignment (16 or 32 bytes with size == alignment) - these need their
+  // On Windows MSVC, vectors where size equals alignment need their natural
   // alignment preserved under #pragma pack. However, honor explicit
   // __attribute__((packed)) on the struct (Packed=true means the struct
   // has the packed attribute, not the field).

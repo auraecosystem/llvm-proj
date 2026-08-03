@@ -1,6 +1,9 @@
 // RUN: %clang_cc1 -triple x86_64-pc-windows-msvc -emit-llvm -o - %s \
 // RUN: | FileCheck %s
 
+// RUN: %clang_cc1 -triple x86_64-pc-windows-msvc -mlong-double-80 \
+// RUN: -emit-llvm -o - %s | FileCheck %s --check-prefix=CHECK-FP80
+
 // Test that vector types maintain their required alignment for correctness
 // (movaps/movapd instructions will fault on misaligned addresses), even when
 // #pragma pack(8) would normally reduce it. This issue affects Windows MSVC

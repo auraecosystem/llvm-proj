@@ -2102,27 +2102,21 @@ TypeInfo ASTContext::getTypeInfo(const Type *T) const {
 }
 
 bool ASTContext::typeRequiresPreserveAlignUnderPragmaPack(QualType T) const {
-  T = T.getCanonicalType();
+  // Check if type has ABI-required alignment (e.g., x86_fp80).
+  TypeInfo TI = getTypeInfo(T.getTypePtr());
+  if (TI.AlignRequirement == AlignRequirementKind::RequiredByABI ||
+      TI.AlignRequirement == AlignRequirementKind::RequiredByRecord)
+    return true;
+
+  // For vectors, check directly without setting RequiredByABI in TypeInfo
+  // (to avoid affecting unaligned load/store codegen).
   const llvm::Triple &Triple = Target->getTriple();
   if (Triple.isOSWindows() && Triple.isWindowsMSVCEnvironment()) {
-    if (const auto *BT = T->getAs<BuiltinType>()) {
-      if (BT->getKind() == BuiltinType::LongDouble &&
-          &Target->getLongDoubleFormat() == &llvm::APFloat::x87DoubleExtended())
-        return true;
-    }
+    T = T.getCanonicalType();
     if (const auto *VT = T->getAs<VectorType>()) {
-      uint64_t VecWidth = getTypeSize(VT);
       return VT->getVectorKind() == VectorKind::Generic &&
-             (VecWidth == 128 || VecWidth == 256) &&
-             VecWidth == getTypeAlign(VT);
+             TI.Width == TI.Align;
     }
-  }
-  if (const auto *AT = T->getAsArrayTypeUnsafe())
-    return typeRequiresPreserveAlignUnderPragmaPack(AT->getElementType());
-  if (const auto *RT = T->getAs<RecordType>()) {
-    for (const auto *Field : RT->getDecl()->fields())
-      if (typeRequiresPreserveAlignUnderPragmaPack(Field->getType()))
-        return true;
   }
   return false;
 }
@@ -2573,17 +2567,17 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
     Width = toBits(Layout.getSize());
     Align = toBits(Layout.getAlignment());
     // Check if the record has an aligned attribute, or if it contains
-    // fields with ABI-required alignment (e.g., vectors on MSVC).
+    // fields with ABI-required alignment (e.g., x86_fp80, vectors on MSVC).
     if (RD->hasAttr<AlignedAttr>()) {
       AlignRequirement = AlignRequirementKind::RequiredByRecord;
     } else {
-      // Check if any field has RequiredByABI alignment requirement.
-      // If so, propagate it to the record.
+      // Check if any field requires alignment preservation.
       AlignRequirement = AlignRequirementKind::None;
       for (const auto *Field : RD->fields()) {
         TypeInfo FI = getTypeInfo(Field->getType().getTypePtr());
         if (FI.AlignRequirement == AlignRequirementKind::RequiredByABI ||
-            FI.AlignRequirement == AlignRequirementKind::RequiredByRecord) {
+            FI.AlignRequirement == AlignRequirementKind::RequiredByRecord ||
+            typeRequiresPreserveAlignUnderPragmaPack(Field->getType())) {
           AlignRequirement = AlignRequirementKind::RequiredByABI;
           break;
         }
@@ -2701,6 +2695,19 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
     Width = Target->getPointerWidth(LangAS::opencl_global);
     Align = Target->getPointerAlign(LangAS::opencl_global);
     break;
+  }
+
+  // Mark types that require ABI-correct alignment preservation under pragma pack.
+  if (AlignRequirement == AlignRequirementKind::None) {
+    const llvm::Triple &Triple = Target->getTriple();
+    if (Triple.isOSWindows() && Triple.isWindowsMSVCEnvironment()) {
+      // x86_fp80 requires 16-byte alignment for correctness with movaps.
+      if (const auto *BT = T->getAs<BuiltinType>()) {
+        if (BT->getKind() == BuiltinType::LongDouble &&
+            &Target->getLongDoubleFormat() == &llvm::APFloat::x87DoubleExtended())
+          AlignRequirement = AlignRequirementKind::RequiredByABI;
+      }
+    }
   }
 
   assert(llvm::isPowerOf2_32(Align) && "Alignment must be power of 2");
