@@ -65,6 +65,8 @@ struct FIRToLLVMPassOptions {
   // Conversion pass of the MLIR complex dialect.
   Fortran::frontend::CodeGenOptions::ComplexRangeKind ComplexRange =
       Fortran::frontend::CodeGenOptions::ComplexRangeKind::CX_Full;
+
+  bool unsafeFPConversion = false;
 };
 
 /// Convert FIR to the LLVM IR dialect with default options.
