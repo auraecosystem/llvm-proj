@@ -118,6 +118,13 @@ Changes in existing checks
   nested expressions involving different macros or a mix of macro and
   non-macro operands.
 
+- Improved :doc:`readability-identifier-naming
+  <clang-tidy/checks/readability/identifier-naming>` check by adding the
+  :option:`TypedefInheritAnonTagConfig` option, which checks a typedef or type
+  alias that provides the only name of an otherwise unnamed tag, such as
+  ``typedef enum {} MyEnum;``, against the style configured for that tag kind
+  instead of the typedef or type alias style.
+
 - Improved :doc:`readability-named-parameter
   <clang-tidy/checks/readability/named-parameter>` check by ignoring
   standard tag types (e.g. ``std::in_place_t``, ``std::allocator_arg_t``,
