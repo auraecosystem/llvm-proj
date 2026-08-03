@@ -82,8 +82,8 @@ private:
   ASTNodeUP Run();
 
   ASTNodeUP ParseExpression();
-
   ASTNodeUP ParseAssignmentExpression();
+  ASTNodeUP ParsePureExpression();
   ASTNodeUP ParseInclusiveOrExpression();
   ASTNodeUP ParseExclusiveOrExpression();
   ASTNodeUP ParseAndExpression();
