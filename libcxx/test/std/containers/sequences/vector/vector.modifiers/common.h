@@ -69,22 +69,31 @@ struct ThrowingMoveOnly {
 #endif // TEST_HAS_NO_EXCEPTIONS
 
 struct Tracker {
+  int copy_constructs  = 0;
   int copy_assignments = 0;
+  int move_constructs  = 0;
   int move_assignments = 0;
 };
 
+template <bool Noexcept>
 struct TrackedAssignment {
   Tracker* tracker_;
   TEST_CONSTEXPR_CXX14 explicit TrackedAssignment(Tracker* tracker) : tracker_(tracker) {}
 
-  TrackedAssignment(TrackedAssignment const&) = default;
-  TrackedAssignment(TrackedAssignment&&)      = default;
+  TEST_CONSTEXPR_CXX14 TrackedAssignment(TrackedAssignment const& other) noexcept(Noexcept) : tracker_(other.tracker_) {
+    ++tracker_->copy_constructs;
+  }
 
-  TEST_CONSTEXPR_CXX14 TrackedAssignment& operator=(TrackedAssignment const&) {
+  TEST_CONSTEXPR_CXX14 TrackedAssignment(TrackedAssignment&& other) noexcept(Noexcept) : tracker_(other.tracker_) {
+    ++tracker_->move_constructs;
+    other.tracker_ = nullptr;
+  }
+
+  TEST_CONSTEXPR_CXX14 TrackedAssignment& operator=(TrackedAssignment const&) noexcept(Noexcept) {
     tracker_->copy_assignments++;
     return *this;
   }
-  TEST_CONSTEXPR_CXX14 TrackedAssignment& operator=(TrackedAssignment&&) {
+  TEST_CONSTEXPR_CXX14 TrackedAssignment& operator=(TrackedAssignment&&) noexcept(Noexcept) {
     tracker_->move_assignments++;
     return *this;
   }
