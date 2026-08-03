@@ -4511,6 +4511,102 @@ static Instruction *foldSelectNegNot(SelectInst &SI,
   return nullptr;
 }
 
+/// Canonicalize an `nsz` NaN-fallback float clamp to `minnum`/`maxnum`:
+///
+///   below_lo_or_nan = fcmp nsz ult %x, LO
+///   below_hi        = fcmp nsz olt %x, HI
+///   upper           = select nsz below_hi, %x, HI
+///   ordered         = fcmp ord %x, LO
+///   lower_or_fb     = select nsz ordered, LO, %fallback
+///   result          = select nsz below_lo_or_nan, lower_or_fb, upper
+///
+/// =>
+///
+///   isnan   = fcmp uno %x, %x
+///   upperV  = call nsz @llvm.minnum(%x, HI)
+///   clamped = call nsz @llvm.maxnum(upperV, LO)
+///   result  = select isnan, %fallback, clamped
+///
+/// The match is deliberately narrow: exact predicates/operands/bounds, `nsz` on
+/// every value-producing select, `denormal-fp-math = ieee`, and one-use
+/// intermediate nodes so the original tree is fully removed. `nnan`/`ninf` are
+/// never inferred; NaN is handled explicitly.
+static Value *foldClampWithNaNFallback(SelectInst &Outer,
+                                       InstCombiner::BuilderTy &Builder) {
+  // Only handle scalar/vector float selects. FPMathOperator also covers selects
+  // of homogeneous FP aggregates (e.g. { float, float }), whose scalar type has
+  // no fltSemantics, so restrict to isFPOrFPVectorTy() before querying
+  // fast-math flags or FP semantics below.
+  if (!Outer.getType()->isFPOrFPVectorTy() || !Outer.hasNoSignedZeros())
+    return nullptr;
+
+  // The minnum/maxnum form treats denormals per IEEE. If the function may flush
+  // denormals to zero (FTZ/DAZ, e.g. from -ffast-math / crtfastmath.o), the
+  // rewrite is not value-equivalent.
+  Type *Ty = Outer.getType()->getScalarType();
+  const fltSemantics &FPSem = Ty->getFltSemantics();
+  if (Outer.getFunction()->getDenormalMode(FPSem) != DenormalMode::getIEEE())
+    return nullptr;
+
+  Value *BelowLoOrNan, *LowerOrFallback, *Upper;
+  if (!match(&Outer, m_Select(m_Value(BelowLoOrNan), m_Value(LowerOrFallback),
+                              m_Value(Upper))))
+    return nullptr;
+
+  // belowLoOrNan: fcmp nsz ult %x, LO
+  auto *Cmp1 = dyn_cast<FCmpInst>(BelowLoOrNan);
+  if (!Cmp1 || !Cmp1->hasOneUse() ||
+      Cmp1->getPredicate() != FCmpInst::FCMP_ULT || !Cmp1->hasNoSignedZeros())
+    return nullptr;
+  Value *X = Cmp1->getOperand(0);
+  auto *Lo = dyn_cast<Constant>(Cmp1->getOperand(1));
+  if (!Lo)
+    return nullptr;
+
+  // upper: select nsz (fcmp nsz olt %x, HI), %x, HI
+  auto *UpperSel = dyn_cast<SelectInst>(Upper);
+  if (!UpperSel || !UpperSel->hasOneUse() || !UpperSel->hasNoSignedZeros())
+    return nullptr;
+  auto *Cmp2 = dyn_cast<FCmpInst>(UpperSel->getCondition());
+  if (!Cmp2 || !Cmp2->hasOneUse() ||
+      Cmp2->getPredicate() != FCmpInst::FCMP_OLT || !Cmp2->hasNoSignedZeros() ||
+      Cmp2->getOperand(0) != X)
+    return nullptr;
+  auto *Hi = dyn_cast<Constant>(Cmp2->getOperand(1));
+  if (!Hi || UpperSel->getTrueValue() != X || UpperSel->getFalseValue() != Hi)
+    return nullptr;
+
+  // lowerOrFallback: select nsz (fcmp ord %x, *), LO, %fallback
+  auto *LowSel = dyn_cast<SelectInst>(LowerOrFallback);
+  if (!LowSel || !LowSel->hasOneUse() || !LowSel->hasNoSignedZeros())
+    return nullptr;
+  auto *Cmp3 = dyn_cast<FCmpInst>(LowSel->getCondition());
+  if (!Cmp3 || !Cmp3->hasOneUse() ||
+      Cmp3->getPredicate() != FCmpInst::FCMP_ORD || Cmp3->getOperand(0) != X)
+    return nullptr;
+  if (LowSel->getTrueValue() != Lo)
+    return nullptr;
+  Value *Fallback = LowSel->getFalseValue();
+
+  // Require LO <= HI (as constants) so the clamp is well-formed. For LO > HI
+  // the source tree and the minnum/maxnum form disagree, so bail out.
+  Constant *LeCmp = ConstantFoldCompareInstOperands(FCmpInst::FCMP_OLE, Lo, Hi,
+                                                    Outer.getDataLayout());
+  if (!LeCmp || !match(LeCmp, m_One()))
+    return nullptr;
+
+  // Match succeeded -- build the normalized form.
+  Value *IsNaN = Builder.CreateFCmpUNO(X, X, "isnan");
+
+  Value *UpperV = Builder.CreateBinaryIntrinsic(Intrinsic::minnum, X, Hi);
+  cast<Instruction>(UpperV)->setHasNoSignedZeros(true);
+
+  Value *Clamped = Builder.CreateBinaryIntrinsic(Intrinsic::maxnum, UpperV, Lo);
+  cast<Instruction>(Clamped)->setHasNoSignedZeros(true);
+
+  return Builder.CreateSelect(IsNaN, Fallback, Clamped, "clamp.or.fallback");
+}
+
 Instruction *InstCombinerImpl::visitSelectInst(SelectInst &SI) {
   Value *CondVal = SI.getCondition();
   Value *TrueVal = SI.getTrueValue();
@@ -5340,6 +5436,9 @@ Instruction *InstCombinerImpl::visitSelectInst(SelectInst &SI) {
         SI.getModule(), Intrinsic::scmp, {SI.getType(), SI.getType()});
     return CallInst::Create(Scmp, {CmpLHS, ConstantInt::get(SI.getType(), 0)});
   }
+
+  if (Value *V = foldClampWithNaNFallback(SI, Builder))
+    return replaceInstUsesWith(SI, V);
 
   return nullptr;
 }
