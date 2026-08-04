@@ -1219,6 +1219,10 @@ void ProcessGDBRemote::LoadStubBinaries() {
   }
 }
 
+void ProcessGDBRemote::DoResolveAddressSpaces() {
+  m_address_spaces = m_gdb_comm.GetAddressSpaces();
+}
+
 void ProcessGDBRemote::MaybeLoadExecutableModule() {
   ModuleSP module_sp = GetTarget().GetExecutableModule();
   if (!module_sp)
@@ -2910,6 +2914,13 @@ size_t ProcessGDBRemote::DoReadMemory(const ProcessAddress &process_addr,
   using xPacketState = GDBRemoteCommunicationClient::xPacketState;
 
   lldb::addr_t addr = process_addr.GetValue();
+  lldb::addr_space_t addr_space = process_addr.GetAddressSpace();
+  if (addr_space != LLDB_DEFAULT_ADDRESS_SPACE_ID &&
+      !m_gdb_comm.GetAddressSpacesSupported()) {
+    error = Status::FromErrorString("address spaces are not supported");
+    return 0;
+  }
+
   GetMaxMemorySize();
   xPacketState x_state = m_gdb_comm.GetxPacketState();
 
@@ -2924,11 +2935,19 @@ size_t ProcessGDBRemote::DoReadMemory(const ProcessAddress &process_addr,
     size = max_memory_size;
   }
 
-  char packet[64];
+  // A non-default address space rides on a ";address_space:<id>;" suffix.
+  char packet[128];
   int packet_len;
-  packet_len = ::snprintf(packet, sizeof(packet), "%c%" PRIx64 ",%" PRIx64,
-                          x_state != xPacketState::Unimplemented ? 'x' : 'm',
-                          (uint64_t)addr, (uint64_t)size);
+  if (addr_space != LLDB_DEFAULT_ADDRESS_SPACE_ID)
+    packet_len =
+        ::snprintf(packet, sizeof(packet),
+                   "%c%" PRIx64 ",%" PRIx64 ";address_space:%" PRIx64 ";",
+                   x_state != xPacketState::Unimplemented ? 'x' : 'm',
+                   (uint64_t)addr, (uint64_t)size, addr_space);
+  else
+    packet_len = ::snprintf(packet, sizeof(packet), "%c%" PRIx64 ",%" PRIx64,
+                            x_state != xPacketState::Unimplemented ? 'x' : 'm',
+                            (uint64_t)addr, (uint64_t)size);
   assert(packet_len + 1 < (int)sizeof(packet));
   UNUSED_IF_ASSERT_DISABLED(packet_len);
   StringExtractorGDBRemote response;
