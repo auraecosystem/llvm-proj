@@ -23801,27 +23801,73 @@ static SDValue performBuildVectorCombine(SDNode *N,
     }
   }
 
-  // For now, only consider the v2i32 and v4i16 cases, which arises as a result
-  // of legalization.
-  if (VT != MVT::v2i32 && VT != MVT::v4i16)
+  if (DCI.isBeforeLegalize() || !VT.isInteger() ||
+      !PreExtractVT.isFixedLengthVector())
     return SDValue();
 
   // Not sure if we will ever hit the non-extend case.
   if (PreExtractVT.getScalarSizeInBits() >= VT.getScalarSizeInBits())
     return SDValue();
 
-  EVT ExtVT = PreExtractVT.changeVectorElementType(*DAG.getContext(),
-                                                   VT.getVectorElementType());
+  auto TryExtractHalf = [&TLI, &DAG, &DCI, &DL](SDValue Vector, unsigned Idx,
+                                                bool &IsExtractHi) {
+    EVT ExtractVT =
+        Vector.getValueType().getHalfNumVectorElementsVT(*DAG.getContext());
 
-  if (!TLI.isTypeLegal(ExtVT) && !DCI.isBeforeLegalize())
-    return SDValue();
+    if (!TLI.isTypeLegal(ExtractVT))
+      return SDValue();
+    if (!DCI.isBeforeLegalizeOps() &&
+        !TLI.isOperationLegal(ISD::EXTRACT_SUBVECTOR, ExtractVT))
+      return SDValue();
 
-  if (DCI.isBeforeLegalizeOps() ||
-      (TLI.isOperationLegal(ISD::EXTRACT_SUBVECTOR, VT) &&
-       TLI.isOperationLegal(ISD::ANY_EXTEND, ExtVT)))
-    return DAG.getExtractSubvector(
-        DL, VT, DAG.getAnyExtOrTrunc(VecToExtract, DL, ExtVT), ExtractIdx);
-  return SDValue();
+    unsigned ExtractNumElem = ExtractVT.getVectorMinNumElements();
+    IsExtractHi = Idx >= ExtractNumElem;
+    unsigned ExtractIdx = IsExtractHi ? ExtractNumElem : 0;
+    return DAG.getExtractSubvector(DL, ExtractVT, Vector, ExtractIdx);
+  };
+
+  auto TryAnyExtendWiden = [&TLI, &DAG, &DCI, &DL](SDValue Vector) {
+    EVT ExtendVT =
+        Vector.getValueType().widenIntegerVectorElementType(*DAG.getContext());
+
+    if (!TLI.isTypeLegal(ExtendVT))
+      return SDValue();
+    if (!DCI.isBeforeLegalizeOps() &&
+        !TLI.isOperationLegal(ISD::ANY_EXTEND, ExtendVT))
+      return SDValue();
+    return DAG.getAnyExtOrTrunc(Vector, DL, ExtendVT);
+  };
+
+  SDValue CurrentVec = VecToExtract;
+  EVT CurrentTy = PreExtractVT;
+
+  if (CurrentTy.is128BitVector()) {
+    // We can't extend it. Extract first.
+    bool IsExtractHi = false;
+    if (!(CurrentVec = TryExtractHalf(CurrentVec, ExtractIdx, IsExtractHi)))
+      return SDValue();
+    CurrentTy = CurrentVec.getValueType();
+    if (IsExtractHi)
+      ExtractIdx -= CurrentTy.getVectorMinNumElements();
+  }
+
+  while (CurrentTy.getScalarSizeInBits() != VT.getScalarSizeInBits()) {
+    // Unpack (extend and extract) until we reach the desired element type.
+    if (!(CurrentVec = TryAnyExtendWiden(CurrentVec)))
+      return SDValue();
+
+    CurrentTy = CurrentVec.getValueType();
+    if (CurrentTy.getVectorMinNumElements() == VT.getVectorMinNumElements())
+      continue;
+
+    bool IsExtractHi = false;
+    if (!(CurrentVec = TryExtractHalf(CurrentVec, ExtractIdx, IsExtractHi)))
+      return SDValue();
+    CurrentTy = CurrentVec.getValueType();
+    if (IsExtractHi)
+      ExtractIdx -= CurrentTy.getVectorMinNumElements();
+  }
+  return CurrentVec;
 }
 
 // A special combine for the sqdmulh family of instructions.
