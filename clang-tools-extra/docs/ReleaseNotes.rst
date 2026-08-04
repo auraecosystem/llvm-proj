@@ -120,7 +120,7 @@ Changes in existing checks
 
 - Improved :doc:`readability-identifier-naming
   <clang-tidy/checks/readability/identifier-naming>` check by adding the
-  :option:`TypedefInheritAnonTagConfig` option, which checks a typedef or type
+  `TypedefInheritAnonTagConfig` option, which checks a typedef or type
   alias that provides the only name of an otherwise unnamed tag, such as
   ``typedef enum {} MyEnum;``, against the style configured for that tag kind
   instead of the typedef or type alias style.
