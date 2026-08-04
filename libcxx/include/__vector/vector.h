@@ -36,6 +36,7 @@
 #include <__memory/allocator.h>
 #include <__memory/allocator_traits.h>
 #include <__memory/compressed_pair.h>
+#include <__memory/construct_at.h>
 #include <__memory/noexcept_move_assign_container.h>
 #include <__memory/pointer_traits.h>
 #include <__memory/swap_allocator.h>
@@ -561,13 +562,13 @@ public:
   _LIBCPP_CONSTEXPR_SINCE_CXX20 _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __first, const_iterator __last) {
     _LIBCPP_ASSERT_VALID_INPUT_RANGE(__first <= __last, "vector::erase(first, last) called with invalid range");
     pointer __pos    = this->__layout_.__begin_ptr() + (__first - begin());
-    auto __raw_pos   = std::__to_address(__pos);
     auto __hole_size = __last - __first;
     if (__first != __last) {
 #ifndef _LIBCPP_CXX03_LANG
       if constexpr (__is_nothrow_relocatable_v<value_type> &&
                     __allocator_has_trivial_move_construct_v<allocator_type, value_type> &&
                     __allocator_has_trivial_destroy_v<allocator_type, value_type>) {
+        auto __raw_pos = std::__to_address(__pos);
         std::__destroy_at(__raw_pos);
         std::__uninitialized_allocator_relocate_forward(
             __layout_.__alloc(), __raw_pos + __hole_size, std::__to_address(__layout_.__end_ptr()), __raw_pos);
@@ -1038,9 +1039,31 @@ _LIBCPP_CONSTEXPR_SINCE_CXX20 void vector<_Tp, _Allocator>::assign(size_type __n
 
 template <class _Tp, class _Allocator>
 _LIBCPP_CONSTEXPR_SINCE_CXX20 void vector<_Tp, _Allocator>::reserve(size_type __n) {
-  if (__n > capacity()) {
-    if (__n > max_size())
-      this->__throw_length_error();
+  if (__n <= capacity())
+    return;
+
+  if (__n > max_size())
+    this->__throw_length_error();
+
+#ifndef _LIBCPP_CXX03_LANG
+  if constexpr (__is_nothrow_relocatable_v<_Tp>) {
+    auto& __alloc     = __layout_.__alloc();
+    auto __allocation = std::__allocate_at_least(__alloc, __n);
+    auto __old_alloc  = __layout_.__begin_ptr();
+    auto __size       = size();
+    auto __old_cap    = capacity();
+
+    __layout_.__set_layout(__allocation.ptr, __size, __allocation.count);
+    std::__uninitialized_allocator_relocate(
+        __alloc,
+        std::__to_address(__old_alloc),
+        std::__to_address(__old_alloc) + __size,
+        std::__to_address(__allocation.ptr));
+    if (__old_alloc)
+      __alloc_traits::deallocate(__alloc, __old_alloc, __old_cap);
+  } else
+#endif
+  {
     _SplitBuffer __v(__n, size(), this->__layout_.__alloc());
     __layout_.__relocate(__v);
   }
