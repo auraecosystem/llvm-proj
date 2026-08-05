@@ -56,6 +56,8 @@ llvm::StringRef Token::GetTokenName(Kind kind) {
     return "minus";
   case Kind::minusequal:
     return "minusequal";
+  case Kind::minusminus:
+    return "minusminus";
   case Token::percent:
     return "percent";
   case Kind::period:
@@ -66,6 +68,8 @@ llvm::StringRef Token::GetTokenName(Kind kind) {
     return "plus";
   case Kind::plusequal:
     return "plusequal";
+  case Kind::plusplus:
+    return "plusplus";
   case Kind::r_paren:
     return "r_paren";
   case Kind::r_square:
@@ -209,7 +213,9 @@ llvm::Expected<Token> DILLexer::Lex(llvm::StringRef expr,
       {Token::greatergreater, ">>"},
       {Token::lessless, "<<"},
       {Token::minusequal, "-="},
+      {Token::minusminus, "--"},
       {Token::plusequal, "+="},
+      {Token::plusplus, "++"},
       {Token::amp, "&"},
       {Token::caret, "^"},
       {Token::colon, ":"},
