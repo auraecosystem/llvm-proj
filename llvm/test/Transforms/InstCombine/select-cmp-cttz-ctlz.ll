@@ -1011,12 +1011,11 @@ define <2 x i32> @test_cttz_not_bw_odd_mul_vec_nonsplat(<2 x i32> %x) {
 
 define i64 @fold_ctlz_hex_digits(i64 noundef %x) {
 ; CHECK-LABEL: @fold_ctlz_hex_digits(
-; CHECK-NEXT:    [[ISZERO:%.*]] = icmp eq i64 [[X:%.*]], 0
-; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 65) i64 @llvm.ctlz.i64(i64 [[X]], i1 true)
+; CHECK-NEXT:    [[CTLZ_NONZERO:%.*]] = or i64 [[X:%.*]], 1
+; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 64) i64 @llvm.ctlz.i64(i64 [[CTLZ_NONZERO]], i1 true)
 ; CHECK-NEXT:    [[BIAS:%.*]] = sub nuw nsw i64 67, [[LZ]]
 ; CHECK-NEXT:    [[DIGITS:%.*]] = lshr i64 [[BIAS]], 2
-; CHECK-NEXT:    [[RESULT:%.*]] = select i1 [[ISZERO]], i64 1, i64 [[DIGITS]]
-; CHECK-NEXT:    ret i64 [[RESULT]]
+; CHECK-NEXT:    ret i64 [[DIGITS]]
 ;
   %iszero = icmp eq i64 %x, 0
   %lz = call i64 @llvm.ctlz.i64(i64 %x, i1 true)
@@ -1028,12 +1027,11 @@ define i64 @fold_ctlz_hex_digits(i64 noundef %x) {
 
 define i64 @fold_ctlz_hex_digits_ne_commuted(i64 noundef %x) {
 ; CHECK-LABEL: @fold_ctlz_hex_digits_ne_commuted(
-; CHECK-NEXT:    [[ISNOTZERO_NOT:%.*]] = icmp eq i64 [[X:%.*]], 0
-; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 65) i64 @llvm.ctlz.i64(i64 [[X]], i1 true)
+; CHECK-NEXT:    [[CTLZ_NONZERO:%.*]] = or i64 [[X:%.*]], 1
+; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 64) i64 @llvm.ctlz.i64(i64 [[CTLZ_NONZERO]], i1 true)
 ; CHECK-NEXT:    [[BIAS:%.*]] = sub nuw nsw i64 67, [[LZ]]
 ; CHECK-NEXT:    [[DIGITS:%.*]] = lshr i64 [[BIAS]], 2
-; CHECK-NEXT:    [[RESULT:%.*]] = select i1 [[ISNOTZERO_NOT]], i64 1, i64 [[DIGITS]]
-; CHECK-NEXT:    ret i64 [[RESULT]]
+; CHECK-NEXT:    ret i64 [[DIGITS]]
 ;
   %isnotzero = icmp ne i64 0, %x
   %lz = call i64 @llvm.ctlz.i64(i64 %x, i1 true)
@@ -1045,12 +1043,11 @@ define i64 @fold_ctlz_hex_digits_ne_commuted(i64 noundef %x) {
 
 define i64 @fold_ctlz_hex_digits_exact(i64 noundef %x) {
 ; CHECK-LABEL: @fold_ctlz_hex_digits_exact(
-; CHECK-NEXT:    [[ISZERO:%.*]] = icmp eq i64 [[X:%.*]], 0
-; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 65) i64 @llvm.ctlz.i64(i64 [[X]], i1 true)
+; CHECK-NEXT:    [[CTLZ_NONZERO:%.*]] = or i64 [[X:%.*]], 1
+; CHECK-NEXT:    [[LZ:%.*]] = call range(i64 0, 64) i64 @llvm.ctlz.i64(i64 [[CTLZ_NONZERO]], i1 true)
 ; CHECK-NEXT:    [[BIAS:%.*]] = sub nuw nsw i64 67, [[LZ]]
 ; CHECK-NEXT:    [[DIGITS:%.*]] = lshr exact i64 [[BIAS]], 2
-; CHECK-NEXT:    [[RESULT:%.*]] = select i1 [[ISZERO]], i64 1, i64 [[DIGITS]]
-; CHECK-NEXT:    ret i64 [[RESULT]]
+; CHECK-NEXT:    ret i64 [[DIGITS]]
 ;
   %iszero = icmp eq i64 %x, 0
   %lz = call i64 @llvm.ctlz.i64(i64 %x, i1 true)
