@@ -871,6 +871,8 @@ static bool CanWidenIV(FlattenInfo &FI, DominatorTree *DT, LoopInfo *LI,
     PHINode *WidePhi =
         createWideIV(WideIV, LI, SE, Rewriter, DT, DeadInsts, ElimExt, Widened,
                      true /* HasGuards */, true /* UsePostIncrementRanges */);
+    SE->forgetLoop(FI.OuterLoop);
+    SE->forgetBlockAndLoopDispositions();
     if (!WidePhi)
       return false;
     LLVM_DEBUG(dbgs() << "Created wide phi: "; WidePhi->dump());
@@ -930,8 +932,6 @@ static bool FlattenLoopPair(FlattenInfo &FI, DominatorTree *DT, LoopInfo *LI,
   // relaxed. Because this is making a code change (the IV widening, but not
   // the flattening), we return true here.
   if (FI.Widened && !CanFlatten) {
-    SE->forgetLoop(FI.OuterLoop);
-    SE->forgetBlockAndLoopDispositions();
     return true;
   }
 
