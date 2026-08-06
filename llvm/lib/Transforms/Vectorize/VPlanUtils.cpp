@@ -346,6 +346,39 @@ const SCEV *vputils::getSCEVExprForVPValue(const VPValue *V,
   return PSE.getPredicatedSCEV(Expr);
 }
 
+std::optional<std::tuple<const SCEV *, APInt, SCEVNoWrapFlags>>
+vputils::getPointerStride(const VPValue *Ptr, PredicatedScalarEvolution &PSE,
+                          const Loop &L) {
+  assert(Ptr->getScalarType()->isPointerTy() && "Ptr must be pointer type");
+  ScalarEvolution &SE = *PSE.getSE();
+  const SCEV *PtrSCEV = vputils::getSCEVExprForVPValue(Ptr, PSE, &L);
+  if (isa<SCEVCouldNotCompute>(PtrSCEV))
+    return std::nullopt;
+  const SCEV *PointerBase = SE.getPointerBase(PtrSCEV);
+  const SCEV *StrideExpr = SE.removePointerBase(PtrSCEV);
+  const APInt *ScalingFactor;
+  APInt One(StrideExpr->getType()->getIntegerBitWidth(), 1);
+  if (!match(StrideExpr,
+             m_scev_Mul(m_scev_APInt(ScalingFactor),
+                        m_scev_IntegralCastOrSelf(m_SCEV(StrideExpr)))))
+    ScalingFactor = &One;
+  const SCEV *Start;
+  const SCEV *Step;
+  if (!match(StrideExpr, m_scev_AffineAddRec(m_SCEV(Start), m_SCEV(Step),
+                                             m_SpecificLoop(&L))) ||
+      !SE.isLoopInvariant(Step, &L))
+    return std::nullopt;
+  const APInt *StepC;
+  // In the case of an SCEVUnknown, it would have been speculated as 1.
+  if (match(Step,
+            m_CombineOr(m_scev_APInt(StepC),
+                        m_scev_Mul(m_scev_APInt(StepC), m_SCEVUnknown()))) &&
+      StepC->zext(ScalingFactor->getBitWidth()).urem(*ScalingFactor) == 0)
+    return std::make_tuple(SE.getAddExpr(PointerBase, Start), *StepC,
+                           cast<SCEVAddRecExpr>(StrideExpr)->getNoWrapFlags());
+  return std::nullopt;
+}
+
 bool vputils::isAddressSCEVForCost(const SCEV *Addr, ScalarEvolution &SE,
                                    const Loop *L) {
   // If address is an SCEVAddExpr, we require that all operands must be either
