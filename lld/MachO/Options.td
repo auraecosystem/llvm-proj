@@ -78,6 +78,9 @@ def no_deduplicate_strings: Flag<["--"], "no-deduplicate-strings">,
 def dead_strip_duplicates: Flag<["--"], "dead-strip-duplicates">,
     HelpText<"Do not error on duplicate symbols that will be dead stripped.">,
     Group<grp_lld>;
+defm elide_swift_force_load: BB<"elide-swift-force-load",
+  "Elide the dyld fixups for swift FORCE_LOAD pointers",
+  "Do not elide the dyld fixups for swift FORCE_LOAD pointers (default)">, Group<grp_lld>;
 def print_dylib_search: Flag<["--"], "print-dylib-search">,
     HelpText<"Print which paths lld searched when trying to find dylibs">,
     Group<grp_lld>;

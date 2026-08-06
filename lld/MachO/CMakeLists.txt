@@ -14,6 +14,7 @@ add_lld_library(lldMachO
   DriverUtils.cpp
   Dwarf.cpp
   EhFrame.cpp
+  ElideSwiftForceLoad.cpp
   ExportTrie.cpp
   ICF.cpp
   InputFiles.cpp

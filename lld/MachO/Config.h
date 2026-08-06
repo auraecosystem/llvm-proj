@@ -146,6 +146,7 @@ struct Configuration {
   bool dedupStrings = true;
   bool dedupSymbolStrings = true;
   bool deadStripDuplicates = false;
+  bool elideSwiftForceLoad = false;
   bool omitDebugInfo = false;
   bool warnDylibInstallName = false;
   bool ignoreOptimizationHints = false;
