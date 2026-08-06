@@ -569,3 +569,70 @@ llvm.func @subgroup_id() -> i32 {
   %1 = xevm.subgroup_id : i32
   llvm.return %1 : i32
 }
+
+// -----
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v4i32.v8i16(vector<8xi16>) -> vector<4xi32>
+// CHECK-SAME:  attributes {convergent, no_unwind, will_return}
+llvm.func @bitcast_shuffle(%a: vector<8xi16>) -> vector<4xi32> {
+  // CHECK: %[[VAR0:.*]] = llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v4i32.v8i16(%[[ARG0:.*]]) {convergent,
+  // CHECK-SAME:  function_type = !llvm.func<vector<4xi32> (vector<8xi16>)>, linkage = #llvm.linkage<external>,
+  // CHECK-SAME:  no_unwind, sym_name = "llvm.genx.GenISA.SubgroupBitcastShuffle.v4i32.v8i16", visibility_ = 0 : i64, will_return}
+  // CHECK-SAME: : (vector<8xi16>) -> vector<4xi32>
+  %0 = xevm.bitcast_shuffle %a : (vector<8xi16>) -> vector<4xi32>
+  llvm.return %0 : vector<4xi32>
+}
+
+// -----
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2f16.f32(f32) -> vector<2xf16>
+llvm.func @bitcast_shuffle_scalar_src(%a: f32) -> vector<2xf16> {
+  // CHECK: llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2f16.f32({{.*}}) {{{.*}}} : (f32) -> vector<2xf16>
+  %0 = xevm.bitcast_shuffle %a : (f32) -> vector<2xf16>
+  llvm.return %0 : vector<2xf16>
+}
+
+// -----
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.i16.v2i8(vector<2xi8>) -> i16
+llvm.func @bitcast_shuffle_scalar_res(%a: vector<2xi8>) -> i16 {
+  // CHECK: llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.i16.v2i8({{.*}}) {{{.*}}} : (vector<2xi8>) -> i16
+  %0 = xevm.bitcast_shuffle %a : (vector<2xi8>) -> i16
+  llvm.return %0 : i16
+}
+
+// -----
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.i64.v4f16(vector<4xf16>) -> i64
+llvm.func @bitcast_shuffle_f16(%a: vector<4xf16>) -> i64 {
+  // CHECK: llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.i64.v4f16({{.*}}) {{{.*}}} : (vector<4xf16>) -> i64
+  %0 = xevm.bitcast_shuffle %a : (vector<4xf16>) -> i64
+  llvm.return %0 : i64
+}
+
+// -----
+// bf16 is passed through unchanged, but the intrinsic name spells it `f16`, as
+// the overload suffix does not distinguish floats of the same width.
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2i32.v4f16(vector<4xbf16>) -> vector<2xi32>
+llvm.func @bitcast_shuffle_bf16_src(%a: vector<4xbf16>) -> vector<2xi32> {
+  // CHECK-NOT: llvm.bitcast
+  // CHECK: llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2i32.v4f16({{.*}}) {{{.*}}} : (vector<4xbf16>) -> vector<2xi32>
+  %0 = xevm.bitcast_shuffle %a : (vector<4xbf16>) -> vector<2xi32>
+  llvm.return %0 : vector<2xi32>
+}
+
+// -----
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v4f16.v2i32(vector<2xi32>) -> vector<4xbf16>
+llvm.func @bitcast_shuffle_bf16_res(%a: vector<2xi32>) -> vector<4xbf16> {
+  // CHECK: %[[RES:.*]] = llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v4f16.v2i32({{.*}}) {{{.*}}} : (vector<2xi32>) -> vector<4xbf16>
+  // CHECK: llvm.return %[[RES]]
+  %0 = xevm.bitcast_shuffle %a : (vector<2xi32>) -> vector<4xbf16>
+  llvm.return %0 : vector<4xbf16>
+}
+
+// -----
+// A shuffle between types of the same component count still goes through the
+// intrinsic, which sees distinct operand and result types.
+// CHECK-LABEL: llvm.func spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2i16.v2f16(vector<2xbf16>) -> vector<2xi16>
+llvm.func @bitcast_shuffle_bf16_same_width(%a: vector<2xbf16>) -> vector<2xi16> {
+  // CHECK: %[[RES:.*]] = llvm.call spir_funccc @llvm.genx.GenISA.SubgroupBitcastShuffle.v2i16.v2f16({{.*}}) {{{.*}}} : (vector<2xbf16>) -> vector<2xi16>
+  // CHECK: llvm.return %[[RES]]
+  %0 = xevm.bitcast_shuffle %a : (vector<2xbf16>) -> vector<2xi16>
+  llvm.return %0 : vector<2xi16>
+}

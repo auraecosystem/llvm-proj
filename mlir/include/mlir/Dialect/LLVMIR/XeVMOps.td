@@ -740,6 +740,72 @@ def XeVM_MMAMxOp
   let hasVerifier = 1;
 }
 
+def XeVM_BitcastShuffleElemType
+    : AnyTypeOf<[I8, I16, I32, I64, BF16, F16, F32, F64]>;
+
+def XeVM_BitcastShuffleOp
+    : XeVM_Op<"bitcast_shuffle">,
+      Results<(outs AnyTypeOf<
+          [XeVM_BitcastShuffleElemType,
+           FixedVectorOfRankAndType<[1],
+                                    [XeVM_BitcastShuffleElemType]>]>:$res)>,
+      Arguments<(ins AnyTypeOf<
+          [XeVM_BitcastShuffleElemType,
+           FixedVectorOfRankAndType<[1],
+                                    [XeVM_BitcastShuffleElemType]>]>:$src)> {
+
+  let summary = "Subgroup bit-preserving conversion and shuffle";
+
+  let description = [{
+    The `xevm.bitcast_shuffle` operation performs a bit-preserving type
+    conversion and shuffle of `src` among the invocations in a subgroup. It is
+    a cooperative operation: all invocations in the subgroup participate. This
+    operation may execute more efficiently than a traditional bitcast.
+
+    Both `src` and `res` must be a scalar or a 1D vector of numerical type, and
+    they must have different types. The total number of bits of `res` must equal
+    the total number of bits of `src`. The shuffle is performed at byte
+    granularity, so element types narrower than 8 bits, such as f4 and i4, are
+    not supported. Floating point formats that have no LLVM representation, such
+    as the f8 formats, are expected to already have been converted to a
+    same-width integer type.
+
+    If `res` has the same number of components as `src`, the behavior is the
+    same as a traditional bitcast.
+
+    Otherwise, the bitcast and shuffle is performed as follows. Take the first
+    component of `src` for each invocation in the subgroup and concatenate those
+    components together, ordered by subgroup local invocation ID. Then repeat
+    for the next component of `src` of each invocation, until all of `src` has
+    been concatenated. This forms an `M * N` bit number, where `M` is the size
+    in bits of `src` and `N` is the subgroup size.
+
+    Now take the first `C` bits of the concatenated number and assign them to
+    the first component of `res` of the first invocation in the subgroup, where
+    `C` is the size in bits of each component of `res` when it is a vector type,
+    or the size in bits of `res` when it is a scalar type. Assign the next `C`
+    bits to the first component of `res` of the next invocation, and so on,
+    ordered by subgroup local invocation ID. Once `C` bits have been assigned to
+    the first component of all invocations in the subgroup, repeat for the
+    second component of `res`, and so on, until all bits have been assigned.
+
+    Like a traditional bitcast, the operation is reversible: an
+    `xevm.bitcast_shuffle` to one type followed by another `xevm.bitcast_shuffle`
+    back to the original type yields the original source data.
+
+    Example:
+    ```mlir
+      %res = xevm.bitcast_shuffle %src : (vector<8xi16>) -> vector<4xi32>
+    ```
+  }];
+
+  let assemblyFormat = [{
+    $src attr-dict `:` functional-type(operands, results)
+  }];
+
+  let hasVerifier = 1;
+}
+
 //===----------------------------------------------------------------------===//
 // XeVM target attribute.
 //===----------------------------------------------------------------------===//
