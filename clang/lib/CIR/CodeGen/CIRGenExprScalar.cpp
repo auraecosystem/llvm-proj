@@ -678,7 +678,7 @@ public:
         value = emitIncDecConsiderOverflowBehavior(e, value);
       } else {
         // NOTE(CIR): clang calls CreateAdd but folds this to a unary op
-        value = emitIncOrDec(e, input, /*nsw=*/false);
+        value = emitIntIncOrDec(e, input, /*nsw=*/false);
       }
     } else if (const PointerType *ptr = type->getAs<PointerType>()) {
       QualType type = ptr->getPointeeType();
@@ -700,7 +700,7 @@ public:
       }
     } else if (type->isVectorType()) {
       if (type->hasIntegerRepresentation()) {
-        value = emitIncOrDec(e, input, /*nsw=*/false);
+        value = emitIntIncOrDec(e, input, /*nsw=*/false);
       } else {
         cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec vector of float");
         return {};
@@ -720,7 +720,7 @@ public:
       // Create the inc/dec operation.
       // NOTE(CIR): clang calls CreateAdd but folds this to a unary op
       assert(!::cir::MissingFeatures::isPPC_FP128Ty());
-      value = emitIncOrDec(e, value, /*nsw=*/false);
+      value = emitFloatIncOrDec(e, value);
 
       if (type->isHalfType() &&
           !cgf.getContext().getLangOpts().NativeHalfType) {
@@ -755,13 +755,13 @@ public:
                                                  mlir::Value inVal) {
     switch (cgf.getLangOpts().getSignedOverflowBehavior()) {
     case LangOptions::SOB_Defined:
-      return emitIncOrDec(e, inVal, /*nsw=*/false);
+      return emitIntIncOrDec(e, inVal, /*nsw=*/false);
     case LangOptions::SOB_Undefined:
       assert(!cir::MissingFeatures::sanitizers());
-      return emitIncOrDec(e, inVal, /*nsw=*/true);
+      return emitIntIncOrDec(e, inVal, /*nsw=*/true);
     case LangOptions::SOB_Trapping:
       if (!e->canOverflow())
-        return emitIncOrDec(e, inVal, /*nsw=*/true);
+        return emitIntIncOrDec(e, inVal, /*nsw=*/true);
       cgf.cgm.errorNYI(e->getSourceRange(), "inc/def overflow SOB_Trapping");
       return {};
     }
@@ -827,19 +827,20 @@ public:
     return builder.createOrFold<cir::MinusOp>(loc, operand, nsw);
   }
 
-  mlir::Value emitIncOrDec(const UnaryOperator *e, mlir::Value input,
-                           bool nsw = false) {
+  mlir::Value emitIntIncOrDec(const UnaryOperator *e, mlir::Value input,
+                              bool nsw = false) {
     mlir::Location loc = cgf.getLoc(e->getSourceRange().getBegin());
-    if (cir::isFPOrVectorOfFPType(input.getType())) {
-      auto fpType = mlir::cast<cir::FPTypeInterface>(input.getType());
-      mlir::Value amount = builder.getConstFP(
-          loc, input.getType(), llvm::APFloat(fpType.getFloatSemantics(), 1));
-      return e->isIncrementOp() ? builder.createFAdd(loc, input, amount)
-                                : builder.createFSub(loc, input, amount);
-    } else {
-      return e->isIncrementOp() ? builder.createInc(loc, input, nsw)
-                                : builder.createDec(loc, input, nsw);
-    }
+    return e->isIncrementOp() ? builder.createInc(loc, input, nsw)
+                              : builder.createDec(loc, input, nsw);
+  }
+
+  mlir::Value emitFloatIncOrDec(const UnaryOperator *e, mlir::Value input) {
+    mlir::Location loc = cgf.getLoc(e->getSourceRange().getBegin());
+    auto fpType = mlir::cast<cir::FPTypeInterface>(input.getType());
+    mlir::Value amount = builder.getConstFP(
+        loc, input.getType(), llvm::APFloat(fpType.getFloatSemantics(), 1));
+    return e->isIncrementOp() ? builder.createFAdd(loc, input, amount)
+                              : builder.createFSub(loc, input, amount);
   }
 
   mlir::Value VisitUnaryNot(const UnaryOperator *e) {
