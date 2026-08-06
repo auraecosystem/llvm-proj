@@ -122,6 +122,12 @@ Changes in existing checks
   nested expressions involving different macros or a mix of macro and
   non-macro operands.
 
+- Improved :doc:`readability-identifier-naming
+  <clang-tidy/checks/readability/identifier-naming>` check by adding support
+  for naming lambda init-captures (e.g. ``[Captured = Var]``) via the new
+  `LambdaCapture` options. Simple, non-init captures continue to follow the
+  naming style of the variable they capture.
+
 - Improved :doc:`readability-named-parameter
   <clang-tidy/checks/readability/named-parameter>` check by ignoring
   standard tag types (e.g. ``std::in_place_t``, ``std::allocator_arg_t``,
