@@ -1558,6 +1558,18 @@ AArch64TargetLowering::AArch64TargetLowering(const TargetMachine &TM,
     for (MVT VT : { MVT::v16f16, MVT::v8f32, MVT::v4f64 })
       setOperationAction(ISD::FADD, VT, Custom);
 
+    static const unsigned PairwiseMLAOps[] = {ISD::PARTIAL_REDUCE_SMLA,
+                                              ISD::PARTIAL_REDUCE_UMLA};
+    // The dot product instructions only take i8 elements, so i16 partial
+    // reductions use the pairwise fold whether or not dotprod is available.
+    setPartialReduceMLAAction(PairwiseMLAOps, MVT::v2i64, MVT::v8i16, Custom);
+    if (!Subtarget->hasDotProd()) {
+      setPartialReduceMLAAction(PairwiseMLAOps, MVT::v2i64, MVT::v16i8, Custom);
+      setPartialReduceMLAAction(PairwiseMLAOps, MVT::v4i32, MVT::v16i8, Custom);
+      setPartialReduceMLAAction(PairwiseMLAOps, MVT::v2i32, MVT::v8i8, Custom);
+      setPartialReduceMLAAction(PairwiseMLAOps, MVT::v2i32, MVT::v16i8, Custom);
+    }
+
     if (Subtarget->hasDotProd()) {
       static const unsigned MLAOps[] = {ISD::PARTIAL_REDUCE_SMLA,
                                         ISD::PARTIAL_REDUCE_UMLA};
@@ -19071,7 +19083,8 @@ bool AArch64TargetLowering::optimizeExtendOrTruncateConversion(
     // performs one extend implicitly. If DstWidth is at most 4 * SrcWidth, at
     // most one extra extend step is needed and using tbl is not profitable.
     // Similarly, bail out if partial_reduce(acc, zext(i8)) can be lowered to a
-    // udot instruction.
+    // udot instruction. Also bail out if the zext feeds the partial reduction
+    // through a mul of two extends, which folds into the reduction.
     if (SrcWidth * 4 <= DstWidth) {
       if (all_of(I->users(), [&](auto *U) {
             using namespace llvm::PatternMatch;
@@ -19081,6 +19094,12 @@ bool AArch64TargetLowering::optimizeExtendOrTruncateConversion(
             if (match(SingleUser,
                       m_Intrinsic<Intrinsic::vector_partial_reduce_add>(
                           m_Value(), m_Specific(I))))
+              return true;
+            if (match(SingleUser,
+                      m_c_Mul(m_Specific(I), m_ZExtOrSExt(m_Value()))) &&
+                SingleUser->hasOneUse() &&
+                match(SingleUser->user_back(),
+                      m_Intrinsic<Intrinsic::vector_partial_reduce_add>()))
               return true;
             return false;
           }))
@@ -34713,12 +34732,15 @@ SDValue AArch64TargetLowering::LowerVECTOR_HISTOGRAM(SDValue Op,
   return Scatter;
 }
 
-/// Lower a PARTIAL_REDUCE_MLA node. Three cases are handled:
+/// Lower a PARTIAL_REDUCE_MLA node. The following cases are handled:
 /// 1. (v2i32, v16i8): widen Acc to v4i32 and fold the high half with ADDP.
 /// 2. (nx)v2i64/(nx)v16i8: accumulate in two steps via v4i32, using
 ///    (U|S)ADDW(B|T) when available, otherwise add(add(Acc, ext(lo), ext(hi))).
 /// 3. SUMLA on (v4i32, v16i8) or (v2i32, v8i8) without +i8mm: rewrite as two
 ///    UDOTs using the bias-128 identity sext(s) = zext(s ^ 128) - 128.
+/// 4. Shapes with no usable dot product instruction fold with pairwise adds.
+///    (v4i32, v16i8), (v2i32, v8i8) and (v2i64, v8i16) fold directly, and
+///    (v2i64, v16i8) folds to v4i32 first and then once more.
 SDValue
 AArch64TargetLowering::LowerPARTIAL_REDUCE_MLA(SDValue Op,
                                                SelectionDAG &DAG) const {
@@ -34741,6 +34763,74 @@ AArch64TargetLowering::LowerPARTIAL_REDUCE_MLA(SDValue Op,
         DAG.getNode(Op.getOpcode(), DL, MVT::v4i32, WideAcc, LHS, RHS);
     SDValue Reduced = DAG.getNode(AArch64ISD::ADDP, DL, MVT::v4i32, Wide, Wide);
     return DAG.getExtractSubvector(DL, MVT::v2i32, Reduced, 0);
+  }
+
+  bool NeonOwnsVT = !useSVEForFixedLengthVectorVT(ResultVT,
+                                                  /*OverrideNEON=*/true);
+  bool IsPairwiseMLA =
+      NeonOwnsVT && (Op.getOpcode() == ISD::PARTIAL_REDUCE_UMLA ||
+                     Op.getOpcode() == ISD::PARTIAL_REDUCE_SMLA);
+  bool IsNoDotMLA = IsPairwiseMLA && !Subtarget->hasDotProd();
+  bool IsUnsigned = Op.getOpcode() == ISD::PARTIAL_REDUCE_UMLA;
+  unsigned AddlpOpc = IsUnsigned ? AArch64ISD::UADDLP : AArch64ISD::SADDLP;
+  unsigned MullOpc = IsUnsigned ? AArch64ISD::UMULL : AArch64ISD::SMULL;
+  // Fold V pairwise until it reaches ResultVT. [us]addlp extends as it folds.
+  auto FoldPairwiseTo = [&](SDValue V, EVT VT) {
+    assert(VT.getSizeInBits() == ResultVT.getSizeInBits() &&
+           "[us]addlp preserves the register size");
+    while (VT != ResultVT) {
+      VT = EVT::getVectorVT(
+          *DAG.getContext(),
+          EVT::getIntegerVT(*DAG.getContext(), VT.getScalarSizeInBits() * 2),
+          VT.getVectorNumElements() / 2);
+      V = DAG.getNode(AddlpOpc, DL, VT, V);
+    }
+    return V;
+  };
+
+  // These shapes fold four input lanes into each accumulator lane.
+  if ((IsNoDotMLA && ((ResultVT == MVT::v4i32 && OpVT == MVT::v16i8) ||
+                      (ResultVT == MVT::v2i32 && OpVT == MVT::v8i8))) ||
+      (IsPairwiseMLA && ResultVT == MVT::v2i64 && OpVT == MVT::v8i16)) {
+    // A splat-1 multiplier reduces to a plain sum.
+    if (isOneOrOneSplat(RHS))
+      return DAG.getNode(ISD::ADD, DL, ResultVT, Acc,
+                         FoldPairwiseTo(LHS, OpVT));
+    // Multiply one width up with [us]mull and fold the products down to
+    // ResultVT. A v8i8 input fits a single [us]mull, and its sums fold back
+    // to v2i32 with addp.
+    if (ResultVT == MVT::v2i32) {
+      SDValue Prod = DAG.getNode(MullOpc, DL, MVT::v8i16, LHS, RHS);
+      SDValue Sum4 = DAG.getNode(AddlpOpc, DL, MVT::v4i32, Prod);
+      SDValue WideAcc = DAG.getInsertSubvector(
+          DL, DAG.getConstant(0, DL, MVT::v4i32), Acc, 0);
+      SDValue Wide = DAG.getNode(ISD::ADD, DL, MVT::v4i32, WideAcc, Sum4);
+      SDValue Folded =
+          DAG.getNode(AArch64ISD::ADDP, DL, MVT::v4i32, Wide, Wide);
+      return DAG.getExtractSubvector(DL, MVT::v2i32, Folded, 0);
+    }
+    MVT HalfVT = OpVT == MVT::v16i8 ? MVT::v8i8 : MVT::v4i16;
+    MVT ProdVT = OpVT == MVT::v16i8 ? MVT::v8i16 : MVT::v4i32;
+    unsigned Half = OpVT.getVectorNumElements() / 2;
+    SDValue Lo = DAG.getNode(MullOpc, DL, ProdVT,
+                             DAG.getExtractSubvector(DL, HalfVT, LHS, 0),
+                             DAG.getExtractSubvector(DL, HalfVT, RHS, 0));
+    SDValue Hi = DAG.getNode(MullOpc, DL, ProdVT,
+                             DAG.getExtractSubvector(DL, HalfVT, LHS, Half),
+                             DAG.getExtractSubvector(DL, HalfVT, RHS, Half));
+    return DAG.getNode(
+        ISD::ADD, DL, ResultVT,
+        DAG.getNode(ISD::ADD, DL, ResultVT, Acc, FoldPairwiseTo(Lo, ProdVT)),
+        FoldPairwiseTo(Hi, ProdVT));
+  }
+
+  // The eight to one shape reduces to v4i32 first and then folds pairwise
+  // into the accumulator.
+  if (IsNoDotMLA && ResultVT == MVT::v2i64 && OpVT == MVT::v16i8) {
+    SDValue Zero = DAG.getConstant(0, DL, MVT::v4i32);
+    SDValue Inner = DAG.getNode(Op.getOpcode(), DL, MVT::v4i32, Zero, LHS, RHS);
+    SDValue Folded = DAG.getNode(AddlpOpc, DL, MVT::v2i64, Inner);
+    return DAG.getNode(ISD::ADD, DL, MVT::v2i64, Acc, Folded);
   }
 
   // Lower PARTIAL_REDUCE_SUMLA on targets without +i8mm using udot via
@@ -34786,8 +34876,6 @@ AArch64TargetLowering::LowerPARTIAL_REDUCE_MLA(SDValue Op,
   EVT DotVT = ResultVT.isScalableVector() ? MVT::nxv4i32 : MVT::v4i32;
   SDValue DotNode = DAG.getNode(Op.getOpcode(), DL, DotVT,
                                 DAG.getConstant(0, DL, DotVT), LHS, RHS);
-
-  bool IsUnsigned = Op.getOpcode() == ISD::PARTIAL_REDUCE_UMLA;
 
   if (Subtarget->hasSVE2() || Subtarget->isStreamingSVEAvailable()) {
     unsigned LoOpcode = IsUnsigned ? AArch64ISD::UADDWB : AArch64ISD::SADDWB;
