@@ -14312,6 +14312,14 @@ SDValue DAGCombiner::foldPartialReduceAdd(SDNode *N) {
           TLI.getTypeToTransformTo(*Context, UnextOp1VT)))
     return SDValue();
 
+  // A splat of 1 in i1 is also -1 and promotes to -1. Extend i1 masks to
+  // the promoted type so the multiplier stays 1.
+  if (UnextOp1VT.getVectorElementType() == MVT::i1) {
+    UnextOp1VT = TLI.getTypeToTransformTo(*Context, UnextOp1VT);
+    UnextOp1 = DAG.getNode(Op1IsSigned ? ISD::SIGN_EXTEND : ISD::ZERO_EXTEND,
+                           DL, UnextOp1VT, UnextOp1);
+  }
+
   SDValue Constant = N->getOpcode() == ISD::PARTIAL_REDUCE_FMLA
                          ? DAG.getConstantFP(1, DL, UnextOp1VT)
                          : DAG.getConstant(1, DL, UnextOp1VT);
