@@ -289,6 +289,14 @@ SPIRV::MemorySemantics::MemorySemantics getMemSemantics(AtomicOrdering Ord);
 SPIRV::Scope::Scope getMemScope(const Triple &TT, LLVMContext &Ctx,
                                 SyncScope::ID Id);
 
+// Returns true if TT targets an AMD SPIR-V flavour. Gates AMD-specific
+// extensions to the emitted SPIR-V that a generic consumer could not process,
+// such as translating atomicrmw uinc_wrap/udec_wrap into a call to an imported
+// helper. Both the decision to lower and the decision not to expand such an
+// atomicrmw generically must consult this, or the operation reaches the
+// legalizer neither expanded nor lowered.
+bool isAMDTarget(const Triple &TT);
+
 // Find def instruction for the given ConstReg, walking through
 // spv_track_constant and ASSIGN_TYPE instructions. Updates ConstReg by def
 // of OpConstant instruction.
