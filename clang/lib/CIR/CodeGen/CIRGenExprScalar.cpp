@@ -821,8 +821,9 @@ public:
   mlir::Value emitIntIncOrDec(const UnaryOperator *e, mlir::Value input,
                               bool nsw = false) {
     mlir::Location loc = cgf.getLoc(e->getSourceRange().getBegin());
-    return e->isIncrementOp() ? builder.createInc(loc, input, nsw)
-                              : builder.createDec(loc, input, nsw);
+    return e->isIncrementOp()
+               ? builder.createOrFold<cir::IncOp>(loc, input, nsw)
+               : builder.createOrFold<cir::DecOp>(loc, input, nsw);
   }
 
   mlir::Value emitFloatIncOrDec(const UnaryOperator *e, mlir::Value input) {
