@@ -708,26 +708,17 @@ public:
     } else if (type->isRealFloatingType()) {
       CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, e);
 
-      if (type->isHalfType() &&
-          !cgf.getContext().getLangOpts().NativeHalfType) {
-        // Another special case: half FP increment should be done via float. If
-        // the input isn't already half, it may be i16.
-        mlir::Value fp16Input =
-            builder.createBitcast(input, builder.getFp16Ty());
-        value = builder.createFloatingCast(fp16Input, builder.getSingleTy());
-      }
+      // Another special case: half FP increment should be done via float.
+      if (type->isHalfType() && !cgf.getContext().getLangOpts().NativeHalfType)
+        value = builder.createFloatingCast(value, builder.getSingleTy());
 
       // Create the inc/dec operation.
       // NOTE(CIR): clang calls CreateAdd but folds this to a unary op
       assert(!::cir::MissingFeatures::isPPC_FP128Ty());
       value = emitFloatIncOrDec(e, value);
 
-      if (type->isHalfType() &&
-          !cgf.getContext().getLangOpts().NativeHalfType) {
-        mlir::Value fp16Output =
-            builder.createFloatingCast(value, builder.getFp16Ty());
-        value = builder.createBitcast(fp16Output, input.getType());
-      }
+      if (type->isHalfType() && !cgf.getContext().getLangOpts().NativeHalfType)
+        value = builder.createFloatingCast(value, builder.getFp16Ty());
     } else if (type->isFixedPointType()) {
       cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec other fixed point");
       return {};
