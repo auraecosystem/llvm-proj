@@ -30,7 +30,7 @@ define void @sgpr_scavenge_fi_stack_id(double %input, i1 %enter_fma_path, i1 %re
 ; CHECK-NEXT:    s_mov_b32 s24, 0xfefa39ef
 ; CHECK-NEXT:    s_mov_b32 s27, 0x3c7abc9e
 ; CHECK-NEXT:    s_mov_b32 s26, 0x3b39803f
-; CHECK-NEXT:    v_mov_b32_e32 v6, 0
+; CHECK-NEXT:    v_mov_b32_e32 v4, 0
 ; CHECK-NEXT:    s_mov_b32 s28, 0
 ; CHECK-NEXT:    s_mov_b32 s29, 0x7ff00000
 ; CHECK-NEXT:    s_mov_b32 s41, 0x40417e50
@@ -140,7 +140,7 @@ define void @sgpr_scavenge_fi_stack_id(double %input, i1 %enter_fma_path, i1 %re
 ; CHECK-NEXT:    ; in Loop: Header=BB0_11 Depth=4
 ; CHECK-NEXT:    s_mov_b32 vcc_lo, 0
 ; CHECK-NEXT:    v_cndmask_b32_e64 v5, v3, 0, s[4:5]
-; CHECK-NEXT:    v_cndmask_b32_e64 v4, v2, 0, s[4:5]
+; CHECK-NEXT:    v_cndmask_b32_e64 v6, v2, 0, s[4:5]
 ; CHECK-NEXT:    s_mov_b64 s[94:95], 0
 ; CHECK-NEXT:  .LBB0_13: ; %inner_stack_loop
 ; CHECK-NEXT:    ; Parent Loop BB0_2 Depth=1
@@ -177,7 +177,7 @@ define void @sgpr_scavenge_fi_stack_id(double %input, i1 %enter_fma_path, i1 %re
 ; CHECK-NEXT:    buffer_load_dword v8, v7, s[0:3], 0 offen
 ; CHECK-NEXT:    buffer_load_dword v9, v7, s[0:3], 0 offen offset:4
 ; CHECK-NEXT:    v_cndmask_b32_e64 v11, v5, 0, s[14:15]
-; CHECK-NEXT:    v_cndmask_b32_e64 v10, v4, 0, s[14:15]
+; CHECK-NEXT:    v_cndmask_b32_e64 v10, v6, 0, s[14:15]
 ; CHECK-NEXT:    v_mul_f64 v[10:11], v[10:11], s[28:29]
 ; CHECK-NEXT:    v_mul_f64 v[10:11], v[10:11], s[40:41]
 ; CHECK-NEXT:    v_mul_f64 v[10:11], v[10:11], s[42:43]
@@ -187,8 +187,8 @@ define void @sgpr_scavenge_fi_stack_id(double %input, i1 %enter_fma_path, i1 %re
 ; CHECK-NEXT:    v_mul_f64 v[8:9], v[10:11], v[8:9]
 ; CHECK-NEXT:    buffer_store_dword v9, off, s[0:3], 0 offset:4
 ; CHECK-NEXT:    buffer_store_dword v8, off, s[0:3], 0
-; CHECK-NEXT:    buffer_store_dword v6, v7, s[0:3], 0 offen
-; CHECK-NEXT:    buffer_store_dword v6, v7, s[0:3], 0 offen offset:4
+; CHECK-NEXT:    buffer_store_dword v4, v7, s[0:3], 0 offen
+; CHECK-NEXT:    buffer_store_dword v4, v7, s[0:3], 0 offen offset:4
 ; CHECK-NEXT:    s_andn2_b64 exec, exec, s[94:95]
 ; CHECK-NEXT:    s_cbranch_execnz .LBB0_13
 ; CHECK-NEXT:  .LBB0_14: ; %Flow
