@@ -871,10 +871,10 @@ static bool CanWidenIV(FlattenInfo &FI, DominatorTree *DT, LoopInfo *LI,
     PHINode *WidePhi =
         createWideIV(WideIV, LI, SE, Rewriter, DT, DeadInsts, ElimExt, Widened,
                      true /* HasGuards */, true /* UsePostIncrementRanges */);
-    SE->forgetLoop(FI.OuterLoop);
-    SE->forgetBlockAndLoopDispositions();
     if (!WidePhi)
       return false;
+    SE->forgetLoop(FI.OuterLoop);
+    SE->forgetBlockAndLoopDispositions();
     LLVM_DEBUG(dbgs() << "Created wide phi: "; WidePhi->dump());
     LLVM_DEBUG(dbgs() << "Deleting old phi: "; WideIV.NarrowIV->dump());
     Deleted = RecursivelyDeleteDeadPHINode(WideIV.NarrowIV);
