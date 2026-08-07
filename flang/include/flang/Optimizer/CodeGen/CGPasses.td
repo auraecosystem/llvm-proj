@@ -40,7 +40,11 @@ def FIRToLLVMLowering : Pass<"fir-to-llvm-ir", "mlir::ModuleOp"> {
     Option<"typeDescriptorsRenamedForAssembly",
            "type-descriptors-renamed-for-assembly", "bool", /*default=*/"false",
            "Global variables created to describe derived types "
-           "have been renamed to avoid special symbols in their names.">
+           "have been renamed to avoid special symbols in their names.">,
+    Option<"unsafeFPConversion", "unsafe-fp-conversion", "bool",
+           /*default=*/"false",
+           "Use plain fptosi/fptoui instead of saturating intrinsics "
+           "for FP-to-integer conversions.">
   ];
 }
 

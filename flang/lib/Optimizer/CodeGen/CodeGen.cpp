@@ -4739,6 +4739,9 @@ public:
       options.typeDescriptorsRenamedForAssembly =
           typeDescriptorsRenamedForAssembly;
 
+    if (unsafeFPConversion)
+      options.unsafeFPConversion = unsafeFPConversion;
+
     // Run dynamic pass pipeline for converting Math dialect
     // operations into other dialects (llvm, func, etc.).
     // Some conversions of Math operations cannot be done
