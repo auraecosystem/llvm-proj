@@ -45,6 +45,7 @@ class CXXRecordDecl;
 class Decl;
 class IncrementalParser;
 class IncrementalCUDADeviceParser;
+class PragmaHandler;
 
 /// Create a pre-configured \c CompilerInstance for incremental processing.
 class IncrementalCompilerBuilder {
@@ -105,6 +106,8 @@ class Interpreter {
   std::unique_ptr<IncrementalParser> IncrParser;
   std::unique_ptr<IncrementalExecutor> IncrExecutor;
 
+  std::unique_ptr<PragmaHandler> ReplPragma;
+
   // An optional parser for CUDA offloading
   std::unique_ptr<IncrementalCUDADeviceParser> DeviceParser;
 
@@ -159,6 +162,10 @@ public:
   llvm::Expected<PartialTranslationUnit &> Parse(llvm::StringRef Code);
   llvm::Error Execute(PartialTranslationUnit &T);
   llvm::Error ParseAndExecute(llvm::StringRef Code, Value *V = nullptr);
+
+  /// Set the optimization level for input parsed after this call. Affects
+  /// modules emitted subsequently; does not modify the shared CompilerInstance.
+  void setOptLevel(unsigned OptLevel);
 
   /// Undo N previous incremental inputs.
   llvm::Error Undo(unsigned N = 1);
