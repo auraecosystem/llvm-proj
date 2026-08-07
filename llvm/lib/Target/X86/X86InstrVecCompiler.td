@@ -19,6 +19,8 @@ let Predicates = [NoAVX512] in {
   // A vector extract of the first f32/f64 position is a subregister copy
   def : Pat<(f16 (extractelt (v8f16 VR128:$src), (iPTR 0))),
             (COPY_TO_REGCLASS (v8f16 VR128:$src), FR16)>;
+  def : Pat<(bf16 (extractelt (v8bf16 VR128:$src), (iPTR 0))),
+            (COPY_TO_REGCLASS (v8bf16 VR128:$src), FR16)>;
   def : Pat<(f32 (extractelt (v4f32 VR128:$src), (iPTR 0))),
             (COPY_TO_REGCLASS (v4f32 VR128:$src), FR32)>;
   def : Pat<(f64 (extractelt (v2f64 VR128:$src), (iPTR 0))),
@@ -33,6 +35,8 @@ let Predicates = [HasAVX512] in {
             (COPY_TO_REGCLASS (v4f32 VR128X:$src), FR32X)>;
   def : Pat<(f64 (extractelt (v2f64 VR128X:$src), (iPTR 0))),
             (COPY_TO_REGCLASS (v2f64 VR128X:$src), FR64X)>;
+  def : Pat<(bf16 (extractelt (v8bf16 VR128X:$src), (iPTR 0))),
+            (COPY_TO_REGCLASS (v8bf16 VR128X:$src), FR16X)>;
 }
 
 let Predicates = [NoVLX] in {
@@ -47,14 +51,16 @@ let Predicates = [NoVLX] in {
 }
 
 let Predicates = [HasVLX] in {
-  def : Pat<(v8f16 (scalar_to_vector FR16X:$src)),
-            (COPY_TO_REGCLASS FR16X:$src, VR128X)>;
+  def : Pat<(v8f16 (scalar_to_vector (f16 FR16X:$src))),
+            (COPY_TO_REGCLASS (f16 FR16X:$src), VR128X)>;
   // Implicitly promote a 32-bit scalar to a vector.
   def : Pat<(v4f32 (scalar_to_vector FR32X:$src)),
             (COPY_TO_REGCLASS FR32X:$src, VR128X)>;
   // Implicitly promote a 64-bit scalar to a vector.
   def : Pat<(v2f64 (scalar_to_vector FR64X:$src)),
             (COPY_TO_REGCLASS FR64X:$src, VR128X)>;
+  def : Pat<(v8bf16 (scalar_to_vector (bf16 FR16X:$src))),
+            (COPY_TO_REGCLASS (bf16 FR16X:$src), VR128X)>;
 }
 
 //===----------------------------------------------------------------------===//
