@@ -964,6 +964,19 @@ public:
     return true;
   }
 
+  /// Return true if the target prefers to keep (add x, (shl (0 - y), n)) over
+  /// the canonical (sub x, (shl y, n)). Targets with a scaled-index addressing
+  /// mode (e.g. x86 LEA) can fold the whole add+shl into one instruction, which
+  /// pays for the extra negate. \p ShAmt is the shift amount operand.
+  ///
+  /// Only consulted once the DAGCombiner reaches AfterLegalizeDAG: keeping the
+  /// negate in place stops (shl y, n) from being reassociated into y's own
+  /// computation, so the canonicalization has to run in the earlier phases for
+  /// that to get its chance first.
+  virtual bool preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const {
+    return false;
+  }
+
   // By default prefer folding (abs (sub nsw x, y)) -> abds(x, y). Some targets
   // may want to avoid this to prevent loss of sub_nsw pattern.
   virtual bool preferABDSToABSWithNSW(EVT VT) const {

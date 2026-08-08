@@ -576,43 +576,40 @@ define <4 x i65> @sign_4xi65(<4 x i65> %a) {
 ; CHECK-NOBMI-NEXT:    movq %rdi, %rax
 ; CHECK-NOBMI-NEXT:    movq {{[0-9]+}}(%rsp), %rcx
 ; CHECK-NOBMI-NEXT:    andl $1, %ecx
-; CHECK-NOBMI-NEXT:    movq %rcx, %rsi
+; CHECK-NOBMI-NEXT:    negq %rcx
+; CHECK-NOBMI-NEXT:    movq {{[0-9]+}}(%rsp), %rsi
+; CHECK-NOBMI-NEXT:    andl $1, %esi
 ; CHECK-NOBMI-NEXT:    negq %rsi
-; CHECK-NOBMI-NEXT:    movq {{[0-9]+}}(%rsp), %rdi
-; CHECK-NOBMI-NEXT:    andl $1, %edi
-; CHECK-NOBMI-NEXT:    movq %rdi, %r10
-; CHECK-NOBMI-NEXT:    negq %r10
 ; CHECK-NOBMI-NEXT:    andl $1, %edx
 ; CHECK-NOBMI-NEXT:    negq %rdx
 ; CHECK-NOBMI-NEXT:    andl $1, %r8d
 ; CHECK-NOBMI-NEXT:    negq %r8
-; CHECK-NOBMI-NEXT:    leaq (%r8,%r8), %r9
+; CHECK-NOBMI-NEXT:    leaq (%r8,%r8), %rdi
 ; CHECK-NOBMI-NEXT:    movq %rdx, %xmm0
 ; CHECK-NOBMI-NEXT:    orq $1, %rdx
 ; CHECK-NOBMI-NEXT:    movq %rdx, (%rax)
-; CHECK-NOBMI-NEXT:    andl $15, %r10d
-; CHECK-NOBMI-NEXT:    movb %r10b, 32(%rax)
-; CHECK-NOBMI-NEXT:    movl %esi, %r10d
-; CHECK-NOBMI-NEXT:    andl $1, %r10d
-; CHECK-NOBMI-NEXT:    shldq $2, %rsi, %r10
-; CHECK-NOBMI-NEXT:    shll $3, %edi
-; CHECK-NOBMI-NEXT:    subq %rdi, %r10
-; CHECK-NOBMI-NEXT:    orq $8, %r10
-; CHECK-NOBMI-NEXT:    movq %r10, 24(%rax)
+; CHECK-NOBMI-NEXT:    movl %ecx, %r9d
+; CHECK-NOBMI-NEXT:    andl $1, %r9d
+; CHECK-NOBMI-NEXT:    shldq $2, %rcx, %r9
+; CHECK-NOBMI-NEXT:    leaq (%r9,%rsi,8), %r9
+; CHECK-NOBMI-NEXT:    # kill: def $esi killed $esi killed $rsi
+; CHECK-NOBMI-NEXT:    andl $15, %esi
+; CHECK-NOBMI-NEXT:    movb %sil, 32(%rax)
+; CHECK-NOBMI-NEXT:    orq $8, %r9
+; CHECK-NOBMI-NEXT:    movq %r9, 24(%rax)
 ; CHECK-NOBMI-NEXT:    movl %r8d, %esi
 ; CHECK-NOBMI-NEXT:    andl $1, %esi
 ; CHECK-NOBMI-NEXT:    shldq $1, %r8, %rsi
-; CHECK-NOBMI-NEXT:    shll $2, %ecx
-; CHECK-NOBMI-NEXT:    subq %rcx, %rsi
-; CHECK-NOBMI-NEXT:    orq $4, %rsi
-; CHECK-NOBMI-NEXT:    movq %rsi, 16(%rax)
+; CHECK-NOBMI-NEXT:    leaq (%rsi,%rcx,4), %rcx
+; CHECK-NOBMI-NEXT:    orq $4, %rcx
+; CHECK-NOBMI-NEXT:    movq %rcx, 16(%rax)
 ; CHECK-NOBMI-NEXT:    movq %rdx, %xmm1
 ; CHECK-NOBMI-NEXT:    punpcklqdq {{.*#+}} xmm1 = xmm1[0],xmm0[0]
 ; CHECK-NOBMI-NEXT:    pshufd {{.*#+}} xmm0 = xmm1[2,3,2,3]
 ; CHECK-NOBMI-NEXT:    movq %xmm0, %rcx
-; CHECK-NOBMI-NEXT:    orq $2, %r9
-; CHECK-NOBMI-NEXT:    subq %rcx, %r9
-; CHECK-NOBMI-NEXT:    movq %r9, 8(%rax)
+; CHECK-NOBMI-NEXT:    orq $2, %rdi
+; CHECK-NOBMI-NEXT:    subq %rcx, %rdi
+; CHECK-NOBMI-NEXT:    movq %rdi, 8(%rax)
 ; CHECK-NOBMI-NEXT:    retq
 ;
 ; CHECK-BMI2-SSE2-LABEL: sign_4xi65:
@@ -620,84 +617,75 @@ define <4 x i65> @sign_4xi65(<4 x i65> %a) {
 ; CHECK-BMI2-SSE2-NEXT:    movq %rdi, %rax
 ; CHECK-BMI2-SSE2-NEXT:    movq {{[0-9]+}}(%rsp), %rcx
 ; CHECK-BMI2-SSE2-NEXT:    andl $1, %ecx
-; CHECK-BMI2-SSE2-NEXT:    movq %rcx, %rsi
+; CHECK-BMI2-SSE2-NEXT:    negq %rcx
+; CHECK-BMI2-SSE2-NEXT:    movq {{[0-9]+}}(%rsp), %rsi
+; CHECK-BMI2-SSE2-NEXT:    andl $1, %esi
 ; CHECK-BMI2-SSE2-NEXT:    negq %rsi
-; CHECK-BMI2-SSE2-NEXT:    movq {{[0-9]+}}(%rsp), %rdi
-; CHECK-BMI2-SSE2-NEXT:    andl $1, %edi
-; CHECK-BMI2-SSE2-NEXT:    movq %rdi, %r10
-; CHECK-BMI2-SSE2-NEXT:    negq %r10
 ; CHECK-BMI2-SSE2-NEXT:    andl $1, %edx
 ; CHECK-BMI2-SSE2-NEXT:    negq %rdx
 ; CHECK-BMI2-SSE2-NEXT:    andl $1, %r8d
 ; CHECK-BMI2-SSE2-NEXT:    negq %r8
-; CHECK-BMI2-SSE2-NEXT:    leaq (%r8,%r8), %r9
+; CHECK-BMI2-SSE2-NEXT:    leaq (%r8,%r8), %rdi
 ; CHECK-BMI2-SSE2-NEXT:    movq %rdx, %xmm0
 ; CHECK-BMI2-SSE2-NEXT:    orq $1, %rdx
 ; CHECK-BMI2-SSE2-NEXT:    movq %rdx, (%rax)
-; CHECK-BMI2-SSE2-NEXT:    andl $15, %r10d
-; CHECK-BMI2-SSE2-NEXT:    movb %r10b, 32(%rax)
-; CHECK-BMI2-SSE2-NEXT:    movl %esi, %r10d
-; CHECK-BMI2-SSE2-NEXT:    andl $1, %r10d
-; CHECK-BMI2-SSE2-NEXT:    shldq $2, %rsi, %r10
-; CHECK-BMI2-SSE2-NEXT:    shll $3, %edi
-; CHECK-BMI2-SSE2-NEXT:    subq %rdi, %r10
-; CHECK-BMI2-SSE2-NEXT:    orq $8, %r10
-; CHECK-BMI2-SSE2-NEXT:    movq %r10, 24(%rax)
+; CHECK-BMI2-SSE2-NEXT:    movl %ecx, %r9d
+; CHECK-BMI2-SSE2-NEXT:    andl $1, %r9d
+; CHECK-BMI2-SSE2-NEXT:    shldq $2, %rcx, %r9
+; CHECK-BMI2-SSE2-NEXT:    leaq (%r9,%rsi,8), %r9
+; CHECK-BMI2-SSE2-NEXT:    # kill: def $esi killed $esi killed $rsi
+; CHECK-BMI2-SSE2-NEXT:    andl $15, %esi
+; CHECK-BMI2-SSE2-NEXT:    movb %sil, 32(%rax)
+; CHECK-BMI2-SSE2-NEXT:    orq $8, %r9
+; CHECK-BMI2-SSE2-NEXT:    movq %r9, 24(%rax)
 ; CHECK-BMI2-SSE2-NEXT:    movl %r8d, %esi
 ; CHECK-BMI2-SSE2-NEXT:    andl $1, %esi
 ; CHECK-BMI2-SSE2-NEXT:    shldq $1, %r8, %rsi
-; CHECK-BMI2-SSE2-NEXT:    shll $2, %ecx
-; CHECK-BMI2-SSE2-NEXT:    subq %rcx, %rsi
-; CHECK-BMI2-SSE2-NEXT:    orq $4, %rsi
-; CHECK-BMI2-SSE2-NEXT:    movq %rsi, 16(%rax)
+; CHECK-BMI2-SSE2-NEXT:    leaq (%rsi,%rcx,4), %rcx
+; CHECK-BMI2-SSE2-NEXT:    orq $4, %rcx
+; CHECK-BMI2-SSE2-NEXT:    movq %rcx, 16(%rax)
 ; CHECK-BMI2-SSE2-NEXT:    movq %rdx, %xmm1
 ; CHECK-BMI2-SSE2-NEXT:    punpcklqdq {{.*#+}} xmm1 = xmm1[0],xmm0[0]
 ; CHECK-BMI2-SSE2-NEXT:    pshufd {{.*#+}} xmm0 = xmm1[2,3,2,3]
 ; CHECK-BMI2-SSE2-NEXT:    movq %xmm0, %rcx
-; CHECK-BMI2-SSE2-NEXT:    orq $2, %r9
-; CHECK-BMI2-SSE2-NEXT:    subq %rcx, %r9
-; CHECK-BMI2-SSE2-NEXT:    movq %r9, 8(%rax)
+; CHECK-BMI2-SSE2-NEXT:    orq $2, %rdi
+; CHECK-BMI2-SSE2-NEXT:    subq %rcx, %rdi
+; CHECK-BMI2-SSE2-NEXT:    movq %rdi, 8(%rax)
 ; CHECK-BMI2-SSE2-NEXT:    retq
 ;
 ; CHECK-AVX12-LABEL: sign_4xi65:
 ; CHECK-AVX12:       # %bb.0:
 ; CHECK-AVX12-NEXT:    movq %rdi, %rax
-; CHECK-AVX12-NEXT:    andl $1, %r8d
-; CHECK-AVX12-NEXT:    movq %r8, %rsi
-; CHECK-AVX12-NEXT:    negq %rsi
 ; CHECK-AVX12-NEXT:    movq {{[0-9]+}}(%rsp), %rcx
 ; CHECK-AVX12-NEXT:    andl $1, %ecx
-; CHECK-AVX12-NEXT:    movq %rcx, %r9
-; CHECK-AVX12-NEXT:    negq %r9
-; CHECK-AVX12-NEXT:    movq {{[0-9]+}}(%rsp), %rdi
-; CHECK-AVX12-NEXT:    andl $1, %edi
-; CHECK-AVX12-NEXT:    movq %rdi, %r10
-; CHECK-AVX12-NEXT:    negq %r10
+; CHECK-AVX12-NEXT:    negq %rcx
+; CHECK-AVX12-NEXT:    movq {{[0-9]+}}(%rsp), %rsi
+; CHECK-AVX12-NEXT:    andl $1, %esi
+; CHECK-AVX12-NEXT:    negq %rsi
+; CHECK-AVX12-NEXT:    andl $1, %r8d
+; CHECK-AVX12-NEXT:    negq %r8
 ; CHECK-AVX12-NEXT:    andl $1, %edx
-; CHECK-AVX12-NEXT:    movq %rdx, %r11
-; CHECK-AVX12-NEXT:    negq %r11
-; CHECK-AVX12-NEXT:    orq $1, %r11
-; CHECK-AVX12-NEXT:    movq %r11, (%rax)
-; CHECK-AVX12-NEXT:    andl $15, %r10d
-; CHECK-AVX12-NEXT:    movb %r10b, 32(%rax)
-; CHECK-AVX12-NEXT:    addl %r8d, %r8d
-; CHECK-AVX12-NEXT:    subq %r8, %rdx
-; CHECK-AVX12-NEXT:    orq $2, %rdx
-; CHECK-AVX12-NEXT:    movq %rdx, 8(%rax)
-; CHECK-AVX12-NEXT:    movl %r9d, %edx
+; CHECK-AVX12-NEXT:    leaq (%rdx,%r8,2), %rdi
+; CHECK-AVX12-NEXT:    negq %rdx
+; CHECK-AVX12-NEXT:    orq $1, %rdx
+; CHECK-AVX12-NEXT:    movq %rdx, (%rax)
+; CHECK-AVX12-NEXT:    orq $2, %rdi
+; CHECK-AVX12-NEXT:    movq %rdi, 8(%rax)
+; CHECK-AVX12-NEXT:    movl %ecx, %edx
 ; CHECK-AVX12-NEXT:    andl $1, %edx
-; CHECK-AVX12-NEXT:    shldq $2, %r9, %rdx
-; CHECK-AVX12-NEXT:    shll $3, %edi
-; CHECK-AVX12-NEXT:    subq %rdi, %rdx
+; CHECK-AVX12-NEXT:    shldq $2, %rcx, %rdx
+; CHECK-AVX12-NEXT:    leaq (%rdx,%rsi,8), %rdx
+; CHECK-AVX12-NEXT:    # kill: def $esi killed $esi killed $rsi
+; CHECK-AVX12-NEXT:    andl $15, %esi
+; CHECK-AVX12-NEXT:    movb %sil, 32(%rax)
 ; CHECK-AVX12-NEXT:    orq $8, %rdx
 ; CHECK-AVX12-NEXT:    movq %rdx, 24(%rax)
-; CHECK-AVX12-NEXT:    movl %esi, %edx
+; CHECK-AVX12-NEXT:    movl %r8d, %edx
 ; CHECK-AVX12-NEXT:    andl $1, %edx
-; CHECK-AVX12-NEXT:    shldq $1, %rsi, %rdx
-; CHECK-AVX12-NEXT:    shll $2, %ecx
-; CHECK-AVX12-NEXT:    subq %rcx, %rdx
-; CHECK-AVX12-NEXT:    orq $4, %rdx
-; CHECK-AVX12-NEXT:    movq %rdx, 16(%rax)
+; CHECK-AVX12-NEXT:    shldq $1, %r8, %rdx
+; CHECK-AVX12-NEXT:    leaq (%rdx,%rcx,4), %rcx
+; CHECK-AVX12-NEXT:    orq $4, %rcx
+; CHECK-AVX12-NEXT:    movq %rcx, 16(%rax)
 ; CHECK-AVX12-NEXT:    retq
 ;
 ; CHECK-AVX512-LABEL: sign_4xi65:
