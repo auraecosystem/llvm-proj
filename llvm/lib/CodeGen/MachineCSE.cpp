@@ -110,7 +110,8 @@ private:
                              const MachineBasicBlock *MBB,
                              SmallSet<MCRegister, 8> &PhysRefs,
                              PhysDefVector &PhysDefs, bool &PhysUseDef) const;
-  bool PhysRegDefsReach(MachineInstr *CSMI, MachineInstr *MI,
+  bool PhysRegDefsReach(const MachineBasicBlock *CSMBB,
+                        MachineBasicBlock::const_iterator CSI, MachineInstr *MI,
                         const SmallSet<MCRegister, 8> &PhysRefs,
                         const PhysDefVector &PhysDefs, bool &NonLocal) const;
   bool isCSECandidate(MachineInstr *MI);
@@ -327,7 +328,35 @@ bool MachineCSEImpl::hasLivePhysRegDefUses(const MachineInstr *MI,
   return !PhysRefs.empty();
 }
 
-bool MachineCSEImpl::PhysRegDefsReach(MachineInstr *CSMI, MachineInstr *MI,
+/// Return whether \p MI writes any of the physical registers in \p PhysRefs,
+/// either by defining one of them or by carrying a register mask.
+static bool clobbersPhysRefs(const MachineInstr &MI,
+                             const SmallSet<MCRegister, 8> &PhysRefs) {
+  for (const MachineOperand &MO : MI.operands()) {
+    // RegMasks go on instructions like calls that clobber lots of physregs.
+    // Don't attempt to CSE across such an instruction.
+    if (MO.isRegMask())
+      return true;
+    if (!MO.isReg() || !MO.isDef())
+      continue;
+    Register MOReg = MO.getReg();
+    if (MOReg.isVirtual())
+      continue;
+    if (PhysRefs.count(MOReg.asMCReg()))
+      return true;
+  }
+  return false;
+}
+
+/// Check whether the physical registers in \p PhysRefs still hold the values
+/// they held at \p CSI, a position in \p CSMBB, when \p MI is reached.  The
+/// walk starts at \p CSI and runs up to \p MI, so \p CSI has to precede \p MI,
+/// either by lying in a different block or by coming earlier in the same one.
+/// \p CSI may be CSMBB->end(), which denotes a position after everything in
+/// CSMBB.
+bool MachineCSEImpl::PhysRegDefsReach(const MachineBasicBlock *CSMBB,
+                                      MachineBasicBlock::const_iterator CSI,
+                                      MachineInstr *MI,
                                       const SmallSet<MCRegister, 8> &PhysRefs,
                                       const PhysDefVector &PhysDefs,
                                       bool &NonLocal) const {
@@ -335,7 +364,6 @@ bool MachineCSEImpl::PhysRegDefsReach(MachineInstr *CSMI, MachineInstr *MI,
   // not in the same basic block as the given instruction. The only exception
   // is if the common subexpression is in the sole predecessor block.
   const MachineBasicBlock *MBB = MI->getParent();
-  const MachineBasicBlock *CSMBB = CSMI->getParent();
 
   bool CrossMBB = false;
   if (CSMBB != MBB) {
@@ -350,7 +378,7 @@ bool MachineCSEImpl::PhysRegDefsReach(MachineInstr *CSMI, MachineInstr *MI,
     }
     CrossMBB = true;
   }
-  MachineBasicBlock::const_iterator I = CSMI; I = std::next(I);
+  MachineBasicBlock::const_iterator I = CSI;
   MachineBasicBlock::const_iterator E = MI;
   MachineBasicBlock::const_iterator EE = CSMBB->end();
   unsigned LookAheadLeft = LookAheadLimit;
@@ -372,19 +400,8 @@ bool MachineCSEImpl::PhysRegDefsReach(MachineInstr *CSMI, MachineInstr *MI,
     if (I == E)
       return true;
 
-    for (const MachineOperand &MO : I->operands()) {
-      // RegMasks go on instructions like calls that clobber lots of physregs.
-      // Don't attempt to CSE across such an instruction.
-      if (MO.isRegMask())
-        return false;
-      if (!MO.isReg() || !MO.isDef())
-        continue;
-      Register MOReg = MO.getReg();
-      if (MOReg.isVirtual())
-        continue;
-      if (PhysRefs.count(MOReg.asMCReg()))
-        return false;
-    }
+    if (clobbersPhysRefs(*I, PhysRefs))
+      return false;
 
     --LookAheadLeft;
     ++I;
@@ -581,7 +598,9 @@ bool MachineCSEImpl::ProcessBlockCSE(MachineBasicBlock *MBB) {
       if (!PhysUseDef) {
         unsigned CSVN = VNT.lookup(&MI);
         MachineInstr *CSMI = Exps[CSVN];
-        if (PhysRegDefsReach(CSMI, &MI, PhysRefs, PhysDefs, CrossMBBPhysDef))
+        if (PhysRegDefsReach(CSMI->getParent(),
+                             std::next(MachineBasicBlock::const_iterator(CSMI)),
+                             &MI, PhysRefs, PhysDefs, CrossMBBPhysDef))
           FoundCSE = true;
       }
     }
@@ -860,10 +879,25 @@ bool MachineCSEImpl::ProcessBlockPRE(MachineDominatorTree *DT,
         // if it's using the value that is live at the place we're hoisting to.
         bool NonLocal;
         PhysDefVector PhysDefs;
-        if (!PhysRefs.empty() &&
-            !PhysRegDefsReach(&*(CMBB->getFirstTerminator()), &MI, PhysRefs,
-                              PhysDefs, NonLocal))
-          continue;
+        // The copy is hoisted in front of CMBB's first terminator, so that
+        // terminator lies between the copy and MI and has to be examined too.
+        // It is checked here rather than by walking from it, so that it is not
+        // charged against the walk's lookahead budget: the budget is spent on
+        // the instructions between the two copies of the computation, and the
+        // terminator is not one of them.  getFirstTerminator() is CMBB->end()
+        // for a block that falls through to its successor, in which case there
+        // is nothing to check and the walk starts at the end of the block.
+        auto FirstTerm = CMBB->getFirstTerminator();
+        if (!PhysRefs.empty()) {
+          if (FirstTerm != CMBB->end() &&
+              clobbersPhysRefs(*FirstTerm, PhysRefs))
+            continue;
+          auto WalkFrom =
+              FirstTerm == CMBB->end() ? FirstTerm : std::next(FirstTerm);
+          if (!PhysRegDefsReach(CMBB, WalkFrom, &MI, PhysRefs, PhysDefs,
+                                NonLocal))
+            continue;
+        }
 
         assert(MI.getOperand(0).isDef() &&
                "First operand of instr with one explicit def must be this def");
