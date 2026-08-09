@@ -1258,8 +1258,7 @@ AMDGPULegalizerInfo::AMDGPULegalizerInfo(const GCNSubtarget &ST_,
   auto &FPToISat = getActionDefinitionsBuilder({G_FPTOSI_SAT, G_FPTOUI_SAT})
     .legalFor({{I32, F32}, {I32, F64}, {I16, F32}})
     .legalFor(ST.has16BitInsts(), {{I16, F16}})
-    .legalFor(ST.hasVCvtPkIU16F32(), {{V2I16, V2F32}})
-    .narrowScalarFor({{I64, F16}}, changeElementSizeTo(0, I32));
+    .legalFor(ST.hasVCvtPkIU16F32(), {{V2I16, V2F32}});
 
   // If available, widen width <16 to i16, intead of i32 so v_cvt_i16/u16_f16 can be used.
   if (ST.has16BitInsts())
