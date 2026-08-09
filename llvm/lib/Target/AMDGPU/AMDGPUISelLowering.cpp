@@ -3935,15 +3935,6 @@ SDValue AMDGPUTargetLowering::LowerFP_TO_INT_SAT(const SDValue Op,
 
   // SatWidth == DstWidth or SatWidth > 32
 
-  // Saturate at i32 for i64 dst and f16/bf16 src (will invoke f16 promotion
-  // below)
-  if (DstVT == MVT::i64 &&
-      (SrcVT == MVT::f16 || SrcVT == MVT::bf16 ||
-       (SrcVT == MVT::f32 && Src.getOpcode() == ISD::FP16_TO_FP))) {
-    const SDValue Int32VTOp = DAG.getValueType(MVT::i32);
-    return DAG.getNode(OpOpcode, DL, DstVT, Src, Int32VTOp);
-  }
-
   // Promote f16/bf16 src to f32 for i32 conversion
   if (DstVT == MVT::i32 && (SrcVT == MVT::f16 || SrcVT == MVT::bf16)) {
     SDValue PromotedSrc = DAG.getNode(ISD::FP_EXTEND, DL, MVT::f32, Src);
