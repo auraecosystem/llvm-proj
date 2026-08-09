@@ -363,6 +363,58 @@ void mlir::generateUnrolledLoop(
   loopBodyBlock->getTerminator()->setOperands(lastYielded);
 }
 
+/// Splits `forOp` into two consecutive loops at `splitPoint`.
+FailureOr<scf::ForOp> mlir::splitForOpAtPoint(scf::ForOp forOp,
+                                              Value splitPoint) {
+  if (splitPoint.getType() != forOp.getLowerBound().getType())
+    return failure();
+
+  // When all bounds are constant, require a valid split point.
+  if (forOp.getUnsignedCmp()) { // Unsigned comparison
+    auto getUnsignedBound = [](Value v) -> std::optional<uint64_t> {
+      auto apInt = getConstantAPIntValue(v);
+      if (!apInt)
+        return std::nullopt;
+      return apInt->first.getZExtValue();
+    };
+    auto lb = getUnsignedBound(forOp.getLowerBound());
+    auto ub = getUnsignedBound(forOp.getUpperBound());
+    auto split = getUnsignedBound(splitPoint);
+    if (lb && ub && split && (*lb > *split || *split >= *ub))
+      return failure();
+  } else { // Signed comparison
+    auto lbCst = getConstantIntValue(forOp.getLowerBound());
+    auto ubCst = getConstantIntValue(forOp.getUpperBound());
+    auto splitCst = getConstantIntValue(splitPoint);
+    if (lbCst && ubCst && splitCst &&
+        (*lbCst > *splitCst || *splitCst >= *ubCst))
+      return failure();
+  }
+
+  OpBuilder builder(forOp->getContext());
+  builder.setInsertionPointAfter(forOp);
+  // Clone before mutating `forOp` so the second loop inherits the original
+  // body and bounds.
+  auto secondForOp = cast<scf::ForOp>(builder.clone(*forOp));
+  secondForOp.setLowerBound(splitPoint);
+
+  // Chain iter-args across the split:
+  //   - `secondForOp` is initialized from `forOp`'s results.
+  //   - Users of `forOp`'s results are redirected to `secondForOp`'s results,
+  //     so downstream code observes the final carried values.
+  auto results = forOp.getResults();
+  auto secondResults = secondForOp.getResults();
+  for (auto [origResult, secondResult] : llvm::zip(results, secondResults))
+    origResult.replaceAllUsesWith(secondResult);
+  secondForOp->setOperands(secondForOp.getNumControlOperands(),
+                           secondForOp.getInitArgs().size(), results);
+
+  // Truncate the first loop to [lowerBound, splitPoint).
+  forOp.setUpperBound(splitPoint);
+
+  return secondForOp;
+}
+
 /// Unrolls 'forOp' by 'unrollFactor', returns the unrolled main loop and the
 /// epilogue loop, if the loop is unrolled.
 FailureOr<UnrolledLoopInfo> mlir::loopUnrollByFactor(
@@ -473,26 +525,16 @@ FailureOr<UnrolledLoopInfo> mlir::loopUnrollByFactor(
 
   // Create epilogue clean up loop starting at 'upperBoundUnrolled'.
   if (generateEpilogueLoop) {
-    OpBuilder epilogueBuilder(forOp->getContext());
-    epilogueBuilder.setInsertionPointAfter(forOp);
-    auto epilogueForOp = cast<scf::ForOp>(epilogueBuilder.clone(*forOp));
-    epilogueForOp.setLowerBound(upperBoundUnrolled);
-
-    // Update uses of loop results.
-    auto results = forOp.getResults();
-    auto epilogueResults = epilogueForOp.getResults();
-
-    for (auto e : llvm::zip(results, epilogueResults)) {
-      std::get<0>(e).replaceAllUsesWith(std::get<1>(e));
-    }
-    epilogueForOp->setOperands(epilogueForOp.getNumControlOperands(),
-                               epilogueForOp.getInitArgs().size(), results);
-    if (epilogueForOp.promoteIfSingleIteration(rewriter).failed())
-      resultLoops.epilogueLoopOp = epilogueForOp;
+    auto epilogueForOp = splitForOpAtPoint(forOp, upperBoundUnrolled);
+    if (failed(epilogueForOp))
+      return failure();
+    if (epilogueForOp->promoteIfSingleIteration(rewriter).failed())
+      resultLoops.epilogueLoopOp = *epilogueForOp;
+  } else {
+    forOp.setUpperBound(upperBoundUnrolled);
   }
 
   // Create unrolled loop.
-  forOp.setUpperBound(upperBoundUnrolled);
   forOp.setStep(stepUnrolled);
 
   auto iterArgs = ValueRange(forOp.getRegionIterArgs());
