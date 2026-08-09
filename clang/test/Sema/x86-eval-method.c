@@ -2,6 +2,12 @@
 // RUN: -triple i386-pc-windows -target-cpu pentium4 -target-feature -sse \
 // RUN: -emit-llvm -ffp-eval-method=source  -o - -verify=no-warn %s
 //
+// ... unless -fexcess-precision=fast is set.
+// RUN: %clang_cc1 -fexperimental-strict-floating-point \
+// RUN: -triple i386-pc-windows -target-cpu pentium4 -target-feature -sse \
+// RUN: -target-feature +x87-excess-precision \
+// RUN: -emit-llvm -ffp-eval-method=source  -o - -verify=warn %s
+//
 // RUN: %clang_cc1 -fexperimental-strict-floating-point \
 // RUN: -triple i386-pc-windows -target-cpu pentium4 \
 // RUN: -emit-llvm -ffp-eval-method=source  -o - -verify=no-warn %s
