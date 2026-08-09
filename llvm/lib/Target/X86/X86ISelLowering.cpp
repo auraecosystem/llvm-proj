@@ -63465,19 +63465,8 @@ SDValue X86TargetLowering::PerformDAGCombine(SDNode *N,
 // when x is still live because SUB is two-address - so this saves an
 // instruction and two bytes exactly when that MOV is needed, and breaks even
 // otherwise.
-//
-// The LEA normally has no displacement and so is not a "3-operand LEA" for
-// X86FixupLEAs, though reassociation can fold a constant into one (see
-// @add_const in neg-shl-lea.ll); no subtarget splits it either way.
-//
-// What the saved MOV is worth varies more than the LEA does. By LLVM's
-// scheduling models it is a uop on Haswell/Skylake-class Intel and on AMD up
-// to Zen2, plus Jaguar, Bulldozer and Silvermont. It is nothing on Zen3 and
-// later, which charge an LEA with scale != 1 two uops, and nothing on Sapphire
-// Rapids, which eliminates reg-reg MOVs at rename. With APX the SUB is not
-// two-address to begin with and no MOV is needed at all. So on the newest
-// cores this is neutral rather than negative, and the size win holds
-// everywhere.
+// What the saved MOV is worth varies more than the LEA does. On the newest
+// cores this is neutral rather than negative, and the size win holds everywhere.
 bool X86TargetLowering::preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const {
   // 64-bit mode only. The rewrite is a small win on instruction count but it
   // perturbs register allocation, and with only six allocatable registers in

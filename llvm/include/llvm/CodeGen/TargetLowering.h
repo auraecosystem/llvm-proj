@@ -968,11 +968,6 @@ public:
   /// the canonical (sub x, (shl y, n)). Targets with a scaled-index addressing
   /// mode (e.g. x86 LEA) can fold the whole add+shl into one instruction, which
   /// pays for the extra negate. \p ShAmt is the shift amount operand.
-  ///
-  /// Only consulted once the DAGCombiner reaches AfterLegalizeDAG: keeping the
-  /// negate in place stops (shl y, n) from being reassociated into y's own
-  /// computation, so the canonicalization has to run in the earlier phases for
-  /// that to get its chance first.
   virtual bool preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const {
     return false;
   }
