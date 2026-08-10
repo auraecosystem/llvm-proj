@@ -63466,7 +63466,7 @@ SDValue X86TargetLowering::PerformDAGCombine(SDNode *N,
 // instruction and two bytes exactly when that MOV is needed, and breaks even
 // otherwise.
 // What the saved MOV is worth varies more than the LEA does. On the newest
-// cores this is neutral rather than negative, and the size win holds everywhere.
+// cores this is neutral rather than negative, and the size win holds.
 bool X86TargetLowering::preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const {
   // 64-bit mode only. The rewrite is a small win on instruction count but it
   // perturbs register allocation, and with only six allocatable registers in
