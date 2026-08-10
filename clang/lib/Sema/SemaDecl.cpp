@@ -19668,6 +19668,11 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
       PPC().CheckPPCMMAType(T, NewFD->getLocation()))
     NewFD->setInvalidDecl();
 
+  if (Context.getTargetInfo().hasAMDGPUTypes()) {
+    if (!AMDGPU().checkAMDGPUTypeSupport(T, NewFD->getLocation()))
+      NewFD->setInvalidDecl();
+  }
+
   // Under the Microsoft ABI, fp80 and vector typed fields have native
   // alignment, even in packed structs. This behavior can be overridden by an
   // explicit packed attribute on the field decl.
