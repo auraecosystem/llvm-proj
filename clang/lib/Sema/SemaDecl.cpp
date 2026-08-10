@@ -19676,8 +19676,8 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
   // Under the Microsoft ABI, fp80 and vector typed fields have native
   // alignment, even under #pragma pack. This behavior can be overridden by an
   // explicit packed attribute on the field or struct.
-  if (!InvalidDecl && !NewFD->hasAttr<PackedAttr>() &&
-      Record && !Record->hasAttr<PackedAttr>() &&
+  if (!InvalidDecl && !NewFD->hasAttr<PackedAttr>() && Record &&
+      !Record->hasAttr<PackedAttr>() &&
       Context.getTargetInfo().getTriple().isOSWindows() &&
       Context.getTargetInfo().getTriple().isWindowsMSVCEnvironment()) {
     auto AddImplicitAlignedAttr = [&]() {
