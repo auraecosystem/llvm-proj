@@ -7088,6 +7088,22 @@ Instruction *InstCombinerImpl::foldICmpUsingKnownBits(ICmpInst &I) {
       return &I;
   }
 
+  // If an unsigned samesign comparison is not poison, both operands have the
+  // same sign bit. Propagate a known sign bit between the temporary KnownBits
+  // values so the existing range folds can use that constraint.
+  if (I.hasSameSign() && I.isUnsigned()) {
+    auto PropagateSignBit = [](const KnownBits &From, KnownBits &To) {
+      if (To.isNegative() || To.isNonNegative())
+        return;
+      if (From.isNegative())
+        To.makeNegative();
+      else if (From.isNonNegative())
+        To.makeNonNegative();
+    };
+    PropagateSignBit(Op0Known, Op1Known);
+    PropagateSignBit(Op1Known, Op0Known);
+  }
+
   if (!isa<Constant>(Op0) && Op0Known.isConstant())
     return new ICmpInst(
         Pred, ConstantExpr::getIntegerValue(Ty, Op0Known.getConstant()), Op1);
@@ -7362,7 +7378,7 @@ Instruction *InstCombinerImpl::foldICmpUsingBoolRange(ICmpInst &I) {
 /// it into the appropriate icmp lt or icmp gt instruction. This transform
 /// allows them to be folded in visitICmpInst.
 static ICmpInst *canonicalizeCmpWithConstant(ICmpInst &I) {
-  ICmpInst::Predicate Pred = I.getPredicate();
+  CmpPredicate Pred = I.getCmpPredicate();
   if (ICmpInst::isEquality(Pred) || !ICmpInst::isIntPredicate(Pred) ||
       InstCombiner::isCanonicalPredicate(Pred))
     return nullptr;
@@ -7377,7 +7393,10 @@ static ICmpInst *canonicalizeCmpWithConstant(ICmpInst &I) {
   if (!FlippedStrictness)
     return nullptr;
 
-  return new ICmpInst(FlippedStrictness->first, Op0, FlippedStrictness->second);
+  auto *NewCmp =
+      new ICmpInst(FlippedStrictness->first, Op0, FlippedStrictness->second);
+  NewCmp->setSameSign(FlippedStrictness->first.hasSameSign());
+  return NewCmp;
 }
 
 /// If we have a comparison with a non-canonical predicate, if we can update
@@ -8504,10 +8523,16 @@ Instruction *InstCombinerImpl::foldFCmpIntToFPConst(FCmpInst &I,
     }
   }
 
+  Value *X = LHSI->getOperand(0);
+
   // Lower this FP comparison into an appropriate integer version of the
   // comparison.
-  return new ICmpInst(Pred, LHSI->getOperand(0),
-                      ConstantInt::get(LHSI->getOperand(0)->getType(), RHSInt));
+  auto *NewCmp =
+      new ICmpInst(Pred, X, ConstantInt::get(X->getType(), RHSInt));
+  if (LHSUnsigned && cast<PossiblyNonNegInst>(LHSI)->hasNonNeg() &&
+      RHSInt.isSignBitClear())
+    NewCmp->setSameSign();
+  return NewCmp;
 }
 
 /// Fold fcmp/icmp pred (select C1, TV1, FV1), (select C2, TV2, FV2)
@@ -9133,11 +9158,17 @@ static bool isMinMaxCmpSelectEliminable(SelectPatternFlavor Flavor, Value *A,
     return false;
 
   bool IsUnsigned = I->getOpcode() == Instruction::UIToFP;
+  bool IsNonNegUIToFP = IsUnsigned && cast<PossiblyNonNegInst>(I)->hasNonNeg();
   unsigned BitWidth = I->getOperand(0)->getType()->getScalarSizeInBits();
-  APSInt IntBoundary = (Flavor == SPF_FMAXNUM)
-                           ? APSInt::getMinValue(BitWidth, IsUnsigned)
-                           : APSInt::getMaxValue(BitWidth, IsUnsigned);
-  APSInt ConvertedInt(BitWidth, IsUnsigned);
+  APSInt LowerBoundary = APSInt::getMinValue(BitWidth, IsUnsigned);
+  // The defined upper bound of uitofp nneg is signed max because negative
+  // signed inputs produce poison.
+  APSInt UpperBoundary =
+      IsNonNegUIToFP
+          ? APSInt(APInt::getSignedMaxValue(BitWidth), /*isUnsigned=*/true)
+          : APSInt::getMaxValue(BitWidth, IsUnsigned);
+  APSInt IntBoundary = Flavor == SPF_FMAXNUM ? LowerBoundary : UpperBoundary;
+  APSInt ConvertedInt(BitWidth, IntBoundary.isUnsigned());
   bool IsExact;
   APFloat::opStatus Status =
       APF->convertToInteger(ConvertedInt, APFloat::rmTowardZero, &IsExact);
