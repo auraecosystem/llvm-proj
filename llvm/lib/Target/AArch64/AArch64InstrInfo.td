@@ -1325,6 +1325,7 @@ def fminnum_nnan : PatFrag<(ops node:$Rn, node:$Rm),
 let RecomputePerFunction = 1 in {
   def ForCodeSize   : Predicate<"shouldOptForSize(MF)">;
   def NotForCodeSize   : Predicate<"!shouldOptForSize(MF)">;
+  def NotForMinSize : Predicate<"!MF->getFunction().hasMinSize()">;
   // Avoid generating STRQro if it is slow, unless we're optimizing for code size.
   def UseSTRQro : Predicate<"!Subtarget->isSTRQroSlow() || shouldOptForSize(MF)">;
 
@@ -9073,11 +9074,24 @@ defm : FMLSIndexedAfterNegPatterns<
 // FMLS folds it in, and the MOVI has no input dependency, so the FNEG leaves
 // the dependency chain.  The consumed FNEG/FMUL has to be single-use, or it
 // stays live and the MOVI is added rather than substituted.
+//
 // Like the scalar FNMUL patterns above this changes the sign of a NaN result
 // (FMLS negates its multiplicand); LangRef leaves that sign non-deterministic.
-// Plain fmul only: the two forms agree only when negation commutes with
-// rounding, which fails for the directed modes constrained FP can run under.
-// Only f32 and f16 are covered; f64 -0.0 is not a MOVI immediate.
+//
+// Important constraints:
+//   1. Plain fmul only
+//
+//      The two forms agree only when negation commutes with rounding, which
+//      fails for the directed modes constrained FP can run under.
+//
+//   2. Only f32 and f16
+//
+//      f64 -0.0 is not a MOVI immediate.
+//
+//   3. Not for minsize
+//
+//      The MOVI is never fewer instructions than the FNEG, and it is one more
+//      when the FMLS result has to be copied out of the accumulator.
 let HasOneUse = 1 in {
   def fneg_oneuse : PatFrag<(ops node:$src), (fneg node:$src)>;
   def fmul_oneuse : PatFrag<(ops node:$lhs, node:$rhs),
@@ -9089,7 +9103,7 @@ def fnmul_frags : PatFrags<(ops node:$Rn, node:$Rm),
                            [(fneg (fmul_oneuse node:$Rn, node:$Rm)),
                             (fmul node:$Rn, (fneg_oneuse node:$Rm))]>;
 
-let Predicates = [HasNEON, HasFullFP16] in {
+let Predicates = [HasNEON, HasFullFP16, NotForMinSize] in {
   def : Pat<(v8f16 (fnmul_frags (v8f16 V128:$Rn),
                                 (v8f16 (AArch64duplane16 (v8f16 V128_lo:$Rm),
                                                          VectorIndexH:$idx)))),
@@ -9117,7 +9131,7 @@ let Predicates = [HasNEON, HasFullFP16] in {
             (FMLSv4f16 (MOVIv4i16 (i32 128), (i32 8)), V64:$Rn, V64:$Rm)>;
 }
 
-let Predicates = [HasNEON] in {
+let Predicates = [HasNEON, NotForMinSize] in {
   def : Pat<(v4f32 (fnmul_frags (v4f32 V128:$Rn),
                                 (v4f32 (AArch64duplane32 (v4f32 V128:$Rm),
                                                          VectorIndexS:$idx)))),
