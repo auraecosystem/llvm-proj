@@ -933,17 +933,25 @@ static bool expandMemCmp(CallInst *CI, const TargetTransformInfo *TTI,
   // kept here is always accessible in that sequence; overlapping loads and
   // merged tail expansions are checked separately against their actual offsets
   // in MemCmpExpansion.
+  //
+  // Only targets that opt in via RequireNaturalAlignment are narrowed. Targets
+  // that permit unaligned access (or, like BPF, legalize a wide unaligned load
+  // into a branch-free byte sequence in the backend) keep the wider load sizes:
+  // narrowing them there would replace a single wide compare with a long chain
+  // of per-byte compare blocks.
   const Align CommonAlign = std::min(getMemCmpArgAlignment(CI, 0, *DL),
                                      getMemCmpArgAlignment(CI, 1, *DL));
-  llvm::erase_if(Options.LoadSizes, [&](unsigned LoadSize) {
-    return !isAccessAllowed(CI, *TTI, CommonAlign, LoadSize, /*Offset=*/0);
-  });
-  // If the filter removed every load size, bail out to the libcall: the
-  // MemCmpExpansion constructor asserts that at least one load size remains.
-  // In practice all in-tree targets include a byte load size, which is
-  // accessible at any alignment and therefore always survives the filter.
-  if (Options.LoadSizes.empty())
-    return false;
+  if (Options.RequireNaturalAlignment) {
+    llvm::erase_if(Options.LoadSizes, [&](unsigned LoadSize) {
+      return !isAccessAllowed(CI, *TTI, CommonAlign, LoadSize, /*Offset=*/0);
+    });
+    // If the filter removed every load size, bail out to the libcall: the
+    // MemCmpExpansion constructor asserts that at least one load size remains.
+    // In practice all in-tree targets include a byte load size, which is
+    // accessible at any alignment and therefore always survives the filter.
+    if (Options.LoadSizes.empty())
+      return false;
+  }
 
   MemCmpExpansion Expansion(CI, SizeVal, Options, IsUsedForZeroCmp, *DL, DTU,
                             *TTI, CommonAlign);

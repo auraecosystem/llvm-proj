@@ -1135,6 +1135,16 @@ public:
     // requires all loads in LoadSizes to be doable in an unaligned way.
     bool AllowOverlappingLoads = false;
 
+    // Set to true if the expansion may only emit naturally aligned loads.
+    // Strict-alignment targets that cannot perform unaligned scalar loads opt
+    // into this so MemCmpExpansion keeps only the load sizes covered by the
+    // statically-known common alignment of both pointers at the call site (or
+    // that the target still reports accessible via
+    // allowsMisalignedMemoryAccesses), falling back to the libcall when no load
+    // size fits. Targets that allow unaligned access leave this false, keeping
+    // the wider loads their backend legalizes into a branch-free sequence.
+    bool RequireNaturalAlignment = false;
+
     // Sometimes, the amount of data that needs to be compared is smaller than
     // the standard register size, but it cannot be loaded with just one load
     // instruction. For example, if the size of the memory comparison is 6
