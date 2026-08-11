@@ -303,7 +303,8 @@ struct VPlanTransforms {
   /// will be folded later.
   static void
   truncateToMinimalBitwidths(VPlan &Plan,
-                             const MapVector<Instruction *, uint64_t> &MinBWs);
+                             const MapVector<Instruction *, uint64_t> &MinBWs,
+                             VFRange &Range);
 
   /// Replace symbolic strides from \p StridesMap in \p Plan with constants when
   /// possible.
