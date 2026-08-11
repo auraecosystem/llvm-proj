@@ -247,6 +247,36 @@ TEST_F(AArch64GISelMITest, LowerBitCountingCTTZ1) {
   EXPECT_TRUE(CheckMachineFunction(*MF, CheckStr)) << *MF;
 }
 
+// FIXME: narrowing a saturating conversion is not valid -- it saturates to the
+// bounds of the narrower type, and the result recorded here is additionally
+// zero-extended rather than sign-extended.
+TEST_F(AArch64GISelMITest, NarrowScalarFPTOI_SAT) {
+  setUp();
+  if (!TM)
+    GTEST_SKIP();
+
+  // Declare your legalization info
+  DefineLegalizerInfo(A, {
+    getActionDefinitionsBuilder({G_FPTOSI_SAT, G_FPTOUI_SAT})
+        .legalFor({{s32, s32}});
+  });
+
+  LLT S16{LLT::scalar(16)};
+  LLT S128{LLT::scalar(128)};
+  auto Half = B.buildFPTrunc(S16, Copies[0]);
+  auto Signed = B.buildInstr(TargetOpcode::G_FPTOSI_SAT, {S128}, {Half});
+  auto Unsigned = B.buildInstr(TargetOpcode::G_FPTOUI_SAT, {S128}, {Half});
+
+  AInfo Info(MF->getSubtarget());
+  DummyGISelObserver Observer;
+  LegalizerHelper Helper(*MF, Info, Observer, B);
+
+  EXPECT_EQ(LegalizerHelper::LegalizeResult::Legalized,
+            Helper.narrowScalar(*Signed, 0, LLT::scalar(64)));
+  EXPECT_EQ(LegalizerHelper::LegalizeResult::Legalized,
+            Helper.narrowScalar(*Unsigned, 0, LLT::scalar(64)));
+}
+
 // CTLZ scalar narrowing
 TEST_F(AArch64GISelMITest, NarrowScalarCTLZ) {
   setUp();
