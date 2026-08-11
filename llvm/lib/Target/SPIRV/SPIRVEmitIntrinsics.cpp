@@ -1035,7 +1035,11 @@ Type *SPIRVEmitIntrinsicsImpl::deduceElementTypeHelper(
       Ty = BestTy;
   } else if (auto *Ref = dyn_cast<SelectInst>(I)) {
     for (Value *Op : {Ref->getTrueValue(), Ref->getFalseValue()}) {
-      Ty = deduceElementTypeByUsersDeep(Op, Visited, UnknownElemTypeI8);
+      // A function pointer operand carries its function type directly. Other
+      // operands are deduced from their uses.
+      Ty = isa<Function>(Op)
+               ? deduceElementTypeHelper(Op, Visited, UnknownElemTypeI8)
+               : deduceElementTypeByUsersDeep(Op, Visited, UnknownElemTypeI8);
       if (Ty)
         break;
     }
@@ -1545,7 +1549,7 @@ void SPIRVEmitIntrinsicsImpl::deduceOperandElementType(
     Value *OpTyVal = getNormalizedPoisonValue(KnownElemTy);
     Type *OpTy = Op->getType();
     // Do not let a non-pointer element type clobber an already-deduced pointer
-    // pointee.
+    // element type for the same operand.
     bool WouldClobberPtrWithNonPtr = Ty && isPointerTyOrWrapper(Ty) &&
                                      !isPointerTyOrWrapper(KnownElemTy) &&
                                      tracesToPointerAlloca(Op);
@@ -2209,10 +2213,10 @@ void SPIRVEmitIntrinsicsImpl::replacePointerOperandWithPtrCast(
     }
   }
 
-  // Never replace an already-deduced pointer pointee with a non-pointer one.
-  // The conflicting use comes from a mis-deduced expected type. Leave the
-  // operand untouched rather than emitting a ptrcast that re-introduces
-  // the collapsed type at the use site.
+  // Never replace an already-deduced pointer element type with a non-pointer
+  // one. The conflicting use comes from a mis-deduced expected type. Leave the
+  // operand untouched rather than emitting a ptrcast that re-introduces the
+  // collapsed type at the use site.
   if (PointerElemTy && isPointerTyOrWrapper(PointerElemTy) &&
       !isPointerTyOrWrapper(ExpectedElementType) &&
       tracesToPointerAlloca(Pointer))
@@ -3717,6 +3721,13 @@ bool SPIRVEmitIntrinsicsImpl::runOnFunction(Function &Func) {
   // Data structure for dead instructions that were simplified and replaced.
   SmallPtrSet<Instruction *, 4> DeadInsts;
   for (auto &I : instructions(Func)) {
+    if (StoreInst *SI = dyn_cast<StoreInst>(&I)) {
+      Type *ElTy = SI->getValueOperand()->getType();
+      if (ElTy->isAggregateType() || ElTy->isVectorTy())
+        AggrStores.insert(&I);
+      continue;
+    }
+
     auto *GEP = dyn_cast<GetElementPtrInst>(&I);
     auto *SGEP = dyn_cast<StructuredGEPInst>(&I);
 
@@ -3742,18 +3753,6 @@ bool SPIRVEmitIntrinsicsImpl::runOnFunction(Function &Func) {
   for (auto *I : DeadInsts) {
     assert(I->use_empty() && "Dead instruction should not have any uses left");
     I->eraseFromParent();
-  }
-
-  // StoreInst's operand type can be changed during the next
-  // transformations, so we need to store it in the set. Also store already
-  // transformed types.
-  for (auto &I : instructions(Func)) {
-    StoreInst *SI = dyn_cast<StoreInst>(&I);
-    if (!SI)
-      continue;
-    Type *ElTy = SI->getValueOperand()->getType();
-    if (ElTy->isAggregateType() || ElTy->isVectorTy())
-      AggrStores.insert(&I);
   }
 
   B.SetInsertPoint(&Func.getEntryBlock(), Func.getEntryBlock().begin());
