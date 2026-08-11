@@ -569,11 +569,21 @@ public:
   }
 
   /// Return functions meant for the output in a sorted order.
-  BinaryFunctionListType &getOutputBinaryFunctions() { return OutputFunctions; }
+  const BinaryFunctionListType &getOutputBinaryFunctions() const {
+    return OutputFunctions;
+  }
+
+  /// Update output function list.
+  void updateOutputBinaryFunctions(BinaryFunctionListType &&Functions) {
+    OutputFunctions.swap(Functions);
+  }
 
   /// Create BOLT-injected function
   BinaryFunction *createInjectedBinaryFunction(const std::string &Name,
                                                bool IsSimple = true);
+
+  /// Create BOLT-injected thunk function with a unique name.
+  BinaryFunction *createThunkBinaryFunction(const std::string &Name);
 
   /// Patch the original binary contents at address \p Address with a sequence
   /// of instructions from the \p Instructions list. The callee is responsible

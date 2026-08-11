@@ -32,6 +32,11 @@ extern cl::opt<bool> HotFunctionsAtEnd;
 static cl::opt<bool> GroupStubs("group-stubs",
                                 cl::desc("share stubs across functions"),
                                 cl::init(true), cl::cat(BoltOptCategory));
+
+static cl::opt<bool>
+    ExperimentalRelaxation("relax-exp",
+                           cl::desc("run experimental relaxation pass"),
+                           cl::init(false), cl::cat(BoltOptCategory));
 }
 
 namespace llvm {
@@ -1198,7 +1203,7 @@ void LongJmpPass::relaxUnconditionalBranches(
                                       : "__AArch64BranchBackwardThunk_";
     ThunkName += std::to_string(NumBranchThunks++);
 
-    BinaryFunction *ThunkBF = BC.createInjectedBinaryFunction(ThunkName);
+    BinaryFunction *ThunkBF = BC.createThunkBinaryFunction(ThunkName);
     MCInst Inst;
     BC.MIB->createUncondBranch(Inst, TargetSymbol, BC.Ctx.get());
     ThunkBF->addBasicBlock()->addInstruction(Inst);
@@ -1328,7 +1333,7 @@ void LongJmpPass::relaxUnconditionalBranches(
 
 Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
 
-  assert((opts::CompactCodeModel ||
+  assert((opts::CompactCodeModel || opts::ExperimentalRelaxation ||
           opts::SplitStrategy != opts::SplitFunctionsStrategy::CDSplit) &&
          "LongJmp cannot work with functions split in more than two fragments");
 
@@ -1351,7 +1356,7 @@ Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
     return It == BranchLiveness.end() ? nullptr : &It->second;
   };
 
-  if (opts::CompactCodeModel) {
+  if (opts::CompactCodeModel || opts::ExperimentalRelaxation) {
     BC.outs()
         << "BOLT-INFO: relaxing branches for compact code model (<128MB)\n";
 
@@ -1373,6 +1378,13 @@ Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
     // The error has already been reported by relaxLocalBranches().
     if (HasFatal)
       return createFatalBOLTError("branch relaxation failure");
+
+    if (opts::ExperimentalRelaxation) {
+      BC.outs() << "BOLT-INFO: starting experimental relaxation pass\n";
+      BinaryFunctionListType OutputFunctions = BC.getOutputBinaryFunctions();
+      relaxUnconditionalBranches(BC, OutputFunctions);
+      BC.updateOutputBinaryFunctions(std::move(OutputFunctions));
+    }
 
     return Error::success();
   }
