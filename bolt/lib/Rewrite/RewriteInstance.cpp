@@ -1347,7 +1347,8 @@ void RewriteInstance::discoverFileObjects() {
   // that is a subject to dynamic relocation processing.
   processDynamicRelocations();
 
-  // Process PLT section.
+  // Process PLT sections. RISC-V .iplt is handled after function boundaries
+  // and resolver secondary entry points have been established.
   disassemblePLT();
 
   // See if we missed any functions marked by FDE.
@@ -1384,6 +1385,36 @@ void RewriteInstance::discoverFileObjects() {
   // Now that all the functions were created - adjust their boundaries.
   adjustFunctionBoundaries(MarkerSymbols);
   splitUnmarkedTailFunctions(MarkerSymbols);
+
+  // R_RISCV_IRELATIVE addends name resolver entry points. LLD may
+  // canonicalize the only IFUNC symbol to the IPLT entry, leaving the resolver
+  // without a symbol. Function sizes are not final when dynamic relocations
+  // are first read, so record these secondary entries after boundary
+  // adjustment.
+  if (BC->isRISCV()) {
+    for (const BinarySection &Section : BC->allocatableSections()) {
+      for (const Relocation &Rel : Section.dynamicRelocations()) {
+        if (!Rel.isIRelative() || !Rel.Addend)
+          continue;
+        BinaryFunction *BF = BC->getBinaryFunctionContainingAddress(Rel.Addend);
+        if (!BF || BF->getAddress() == Rel.Addend)
+          continue;
+        if (BF->isInConstantIsland(Rel.Addend)) {
+          BC->errs() << "BOLT-ERROR: IFUNC resolver at 0x"
+                     << Twine::utohexstr(Rel.Addend)
+                     << " is in constant island of function " << *BF << '\n';
+          exit(1);
+        }
+        BF->addEntryPointAtOffset(Rel.Addend - BF->getAddress());
+      }
+    }
+
+    if (BinarySection *IPLTSection = getSection(".iplt")) {
+      const PLTSectionInfo *PLTSI = getPLTSectionInfo(IPLTSection->getName());
+      assert(PLTSI && "missing RISC-V .iplt section information");
+      disassemblePLTSection(*IPLTSection, PLTSI->EntrySize);
+    }
+  }
 
   // Annotate functions with code/data markers in AArch64
   for (auto &[Address, Type] : MarkerSymbols) {
@@ -1876,11 +1907,13 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
 
   MCSymbol *Symbol = Rel->Symbol;
   if (!Symbol) {
-    if (BC->isRISCV() || !Rel->Addend || !Rel->isIRelative())
+    if (!Rel->Addend || !Rel->isIRelative())
       return;
 
     // IFUNC trampoline without symbol
     BinaryFunction *TargetBF = BC->getBinaryFunctionAtAddress(Rel->Addend);
+    if (!TargetBF)
+      TargetBF = BC->getBinaryFunctionContainingAddress(Rel->Addend);
     if (!TargetBF) {
       BC->errs()
           << "BOLT-WARNING: Expected BF to be presented as IFUNC resolver at "
@@ -1888,7 +1921,9 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
       return;
     }
 
-    Symbol = TargetBF->getSymbol();
+    const uint64_t ResolverOffset = Rel->Addend - TargetBF->getAddress();
+    Symbol = ResolverOffset ? TargetBF->addEntryPointAtOffset(ResolverOffset)
+                            : TargetBF->getSymbol();
   }
 
   ErrorOr<BinarySection &> Section = BC->getSectionForAddress(EntryAddress);
@@ -1900,6 +1935,23 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
   else
     BF->addAlternativeName(Symbol->getName().str() + "@PLT");
   setPLTSymbol(BF, Symbol->getName());
+
+  if (Rel->isIRelative()) {
+    auto ResolverSyms = FileSymRefs.equal_range(Rel->Addend);
+    for (const SymbolRef &AliasSymbol : llvm::make_second_range(
+             llvm::make_range(ResolverSyms.first, ResolverSyms.second))) {
+      if (ELFSymbolRef(AliasSymbol).getELFType() != ELF::STT_GNU_IFUNC)
+        continue;
+      StringRef AliasName = cantFail(AliasSymbol.getName());
+      const std::string PLTName = AliasName.str() + "@PLT";
+      if (!BC->getBinaryDataByName(PLTName)) {
+        BF->addAlternativeName(PLTName);
+        BC->registerNameAtAddress(PLTName, EntryAddress, 0, EntrySize,
+                                  Section->getAlignment());
+      }
+      setPLTSymbol(BF, AliasName);
+    }
+  }
 }
 
 void RewriteInstance::disassemblePLTInstruction(const BinarySection &Section,
@@ -1988,8 +2040,9 @@ void RewriteInstance::disassemblePLTSectionRISCV(BinarySection &Section) {
     }
   };
 
-  // Skip the first special entry since no relocation points to it.
-  uint64_t InstrOffset = 32;
+  // Regular .plt has a first special entry with no relocations pointing to it,
+  // while static IFUNC .iplt entries start at the beginning of the section.
+  uint64_t InstrOffset = Section.getName() == ".iplt" ? 0 : 32;
 
   while (InstrOffset < SectionSize) {
     InstructionListType Instructions;
@@ -2051,36 +2104,41 @@ void RewriteInstance::disassemblePLTSectionX86(BinarySection &Section,
   }
 }
 
-void RewriteInstance::disassemblePLT() {
-  auto analyzeOnePLTSection = [&](BinarySection &Section, uint64_t EntrySize) {
-    if (BC->isAArch64())
-      return disassemblePLTSectionAArch64(Section);
-    if (BC->isRISCV())
-      return disassemblePLTSectionRISCV(Section);
-    if (BC->isX86())
-      return disassemblePLTSectionX86(Section, EntrySize);
-    llvm_unreachable("Unmplemented PLT");
-  };
+void RewriteInstance::disassemblePLTSection(BinarySection &Section,
+                                            uint64_t EntrySize) {
+  if (BC->isAArch64())
+    disassemblePLTSectionAArch64(Section);
+  else if (BC->isRISCV())
+    disassemblePLTSectionRISCV(Section);
+  else if (BC->isX86())
+    disassemblePLTSectionX86(Section, EntrySize);
+  else
+    llvm_unreachable("Unimplemented PLT");
 
+  BinaryFunction *PltBF;
+  auto BFIter = BC->getBinaryFunctions().find(Section.getAddress());
+  if (BFIter != BC->getBinaryFunctions().end()) {
+    PltBF = &BFIter->second;
+  } else {
+    // If we did not register any function at the start of the section, then it
+    // must be a general PLT entry. Add a function at the location.
+    PltBF = BC->createBinaryFunction("__BOLT_PSEUDO_" + Section.getName().str(),
+                                     Section, Section.getAddress(), 0,
+                                     EntrySize, Section.getAlignment());
+  }
+  PltBF->setPseudo(true);
+}
+
+void RewriteInstance::disassemblePLT() {
   for (BinarySection &Section : BC->allocatableSections()) {
     const PLTSectionInfo *PLTSI = getPLTSectionInfo(Section.getName());
     if (!PLTSI)
       continue;
 
-    analyzeOnePLTSection(Section, PLTSI->EntrySize);
+    if (BC->isRISCV() && Section.getName() == ".iplt")
+      continue;
 
-    BinaryFunction *PltBF;
-    auto BFIter = BC->getBinaryFunctions().find(Section.getAddress());
-    if (BFIter != BC->getBinaryFunctions().end()) {
-      PltBF = &BFIter->second;
-    } else {
-      // If we did not register any function at the start of the section,
-      // then it must be a general PLT entry. Add a function at the location.
-      PltBF = BC->createBinaryFunction(
-          "__BOLT_PSEUDO_" + Section.getName().str(), Section,
-          Section.getAddress(), 0, PLTSI->EntrySize, Section.getAlignment());
-    }
-    PltBF->setPseudo(true);
+    disassemblePLTSection(Section, PLTSI->EntrySize);
   }
 }
 
@@ -2774,7 +2832,10 @@ bool RewriteInstance::analyzeRelocation(
     // Section symbols are marked as ST_Debug.
     IsSectionRelocation = (cantFail(Symbol.getType()) == SymbolRef::ST_Debug);
     // Check for PLT entry registered with symbol name
-    if (!SymbolAddress && !IsWeakReference(Symbol) &&
+    const bool IsRISCVIFuncPLT =
+        BC->isRISCV() && RType == ELF::R_RISCV_CALL_PLT &&
+        ELFSymbolRef(Symbol).getELFType() == ELF::STT_GNU_IFUNC;
+    if ((!SymbolAddress || IsRISCVIFuncPLT) && !IsWeakReference(Symbol) &&
         (IsAArch64 || BC->isRISCV())) {
       const BinaryData *BD = BC->getPLTBinaryDataByName(SymbolName);
       SymbolAddress = BD ? BD->getAddress() : 0;
