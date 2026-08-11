@@ -15,6 +15,7 @@
 #include "bolt/Passes/BranchLivenessUtils.h"
 #include "bolt/Passes/RegAnalysis.h"
 #include "bolt/Utils/CommandLineOpts.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -37,6 +38,10 @@ namespace llvm {
 namespace bolt {
 
 constexpr unsigned ColdFragAlign = 16;
+/// Maximum size of combined code in a relaxation cluster. It is less than the
+/// 128MiB AArch64 branch range so the cluster plus its thunks should fit in
+/// range.
+constexpr uint64_t MaxClusterSize = 112 * 1024 * 1024;
 
 static void relaxStubToShortJmp(BinaryBasicBlock &StubBB, const MCSymbol *Tgt) {
   const BinaryContext &BC = StubBB.getFunction()->getBinaryContext();
@@ -1012,6 +1017,105 @@ bool LongJmpPass::relaxLocalBranches(BinaryFunction &BF,
   }
 
   return true;
+}
+
+static uint64_t estimateFragmentSize(const BinaryFunction &BF,
+                                     const FunctionFragment &FF) {
+  uint64_t Size = 0;
+  for (const BinaryBasicBlock *BB : FF)
+    Size += BB->estimateSize();
+  // Constant islands are emitted at the end of each emitted fragment.
+  // Split functions duplicate the island in the split fragment.
+  if (BF.hasIslandsInfo()) {
+    Size += BF.estimateConstantIslandSize();
+    if (BF.getConstantIslandAlignment() > BF.getMinAlignment())
+      Size += BF.getConstantIslandAlignment() - BF.getMinAlignment();
+  }
+  Size += FF.isSplitFragment() ? BF.getMaxColdAlignmentBytes()
+                               : BF.getMaxAlignmentBytes();
+  return Size;
+}
+
+void LongJmpPass::relaxUnconditionalBranches(
+    BinaryContext &BC, BinaryFunctionListType &OutputFunctions) {
+  struct FragmentCluster {
+    size_t Index;
+    SmallString<32> SectionName;
+    uint64_t Size{0};
+
+    /// The indices of the first and last functions contributing fragments to
+    /// this cluster. Used as insertion points for adding thunks to the output
+    /// function list.
+    size_t FirstFunctionIndex = -1;
+    size_t LastFunctionIndex = -1;
+  };
+
+  struct OutputFragment {
+    const FunctionFragment *FF;
+    size_t FunctionIndex;
+    SmallString<32> SectionName;
+  };
+
+  SmallVector<FragmentCluster> FragmentClusters;
+  DenseMap<const BinaryBasicBlock *, size_t> BBToFragmentCluster;
+  DenseMap<const BinaryBasicBlock *, uint64_t> BBToClusterOffset;
+
+  SmallVector<OutputFragment> OrderedFragments;
+  for (size_t BFIndex = 0, NumFuncs = OutputFunctions.size();
+       BFIndex < NumFuncs; ++BFIndex) {
+    BinaryFunction *BF = OutputFunctions[BFIndex];
+    if (!BC.shouldEmit(*BF) || BF->isPatch())
+      continue;
+
+    for (const FunctionFragment &FF : BF->getLayout().fragments()) {
+      if (FF.empty() && !BF->hasConstantIsland())
+        continue;
+
+      OrderedFragments.push_back(
+          {&FF, BFIndex, BF->getCodeSectionName(FF.getFragmentNum())});
+    }
+  }
+
+  // Model final output layout by grouping function fragments in output section
+  // order. Within each section, fragments remain in OutputFunctions order.
+  llvm::stable_sort(
+      OrderedFragments, [&](const OutputFragment &A, const OutputFragment &B) {
+        return BC.compareSectionNames(A.SectionName, B.SectionName);
+      });
+
+  auto addFragmentToCluster = [&](const OutputFragment &Fragment) {
+    BinaryFunction &BF = *OutputFunctions[Fragment.FunctionIndex];
+    const uint64_t FFSize = estimateFragmentSize(BF, *Fragment.FF);
+
+    if (FragmentClusters.empty() ||
+        FragmentClusters.back().SectionName != Fragment.SectionName ||
+        FragmentClusters.back().Size + FFSize > MaxClusterSize) {
+      FragmentClusters.emplace_back();
+      FragmentCluster &Cluster = FragmentClusters.back();
+      Cluster.Index = FragmentClusters.size() - 1;
+      Cluster.SectionName = Fragment.SectionName;
+    }
+
+    FragmentCluster &Cluster = FragmentClusters.back();
+    if (Cluster.FirstFunctionIndex == size_t(-1))
+      Cluster.FirstFunctionIndex = Fragment.FunctionIndex;
+    Cluster.LastFunctionIndex = Fragment.FunctionIndex;
+
+    uint64_t BBOffset = Cluster.Size;
+    for (const BinaryBasicBlock *BB : *Fragment.FF) {
+      BBToFragmentCluster[BB] = Cluster.Index;
+      BBToClusterOffset[BB] = BBOffset;
+      BBOffset += BB->estimateSize();
+    }
+
+    Cluster.Size += FFSize;
+  };
+
+  for (const OutputFragment &Fragment : OrderedFragments)
+    addFragmentToCluster(Fragment);
+
+  BC.outs() << "BOLT-INFO: built " << FragmentClusters.size()
+            << " function fragment clusters\n";
 }
 
 Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
