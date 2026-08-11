@@ -1060,6 +1060,16 @@ void LongJmpPass::relaxUnconditionalBranches(
   DenseMap<const BinaryBasicBlock *, size_t> BBToFragmentCluster;
   DenseMap<const BinaryBasicBlock *, uint64_t> BBToClusterOffset;
 
+  struct CrossClusterBranch {
+    MCInst *Inst;
+    BinaryBasicBlock *SourceBB;
+    BinaryBasicBlock *TargetBB;
+    size_t SourceCluster;
+    size_t TargetCluster;
+  };
+
+  SmallVector<CrossClusterBranch> CrossClusterBranches;
+
   SmallVector<OutputFragment> OrderedFragments;
   for (size_t BFIndex = 0, NumFuncs = OutputFunctions.size();
        BFIndex < NumFuncs; ++BFIndex) {
@@ -1116,6 +1126,62 @@ void LongJmpPass::relaxUnconditionalBranches(
 
   BC.outs() << "BOLT-INFO: built " << FragmentClusters.size()
             << " function fragment clusters\n";
+
+  auto collectCrossClusterBranches = [&]() {
+    for (BinaryFunction *BF : OutputFunctions) {
+      if (!BC.shouldEmit(*BF) || BF->isPatch() || !BF->isSimple())
+        continue;
+
+      for (BinaryBasicBlock &BB : *BF) {
+        for (MCInst &Inst : BB) {
+          if (!BC.MIB->isUnconditionalBranch(Inst))
+            continue;
+
+          // relaxLocalBranches() should have expanded shorter local CFG
+          // branches to local trampolines, leaving only full-range branches
+          // for cluster-level handling here.
+          assert(BC.MIB->getPCRelEncodingSize(Inst) == LongestJumpBits &&
+                 "short local branches should already be relaxed");
+
+          const MCSymbol *TargetSymbol = BC.MIB->getTargetSymbol(Inst);
+          assert(TargetSymbol && "direct branch expected to have a target");
+          BinaryBasicBlock *TargetBB = BB.getSuccessor(TargetSymbol);
+          if (!TargetBB)
+            continue;
+
+          const size_t SourceCluster = BBToFragmentCluster[&BB];
+          const size_t TargetCluster = BBToFragmentCluster[TargetBB];
+          if (SourceCluster == TargetCluster)
+            continue;
+
+          const uint64_t SourceOffset = BBToClusterOffset[&BB];
+          const uint64_t TargetOffset = BBToClusterOffset[TargetBB];
+
+          // Adjacent clusters can sometimes be reached directly.
+          // Only collect branches that need a thunk chain.
+          if (SourceCluster + 1 == TargetCluster) {
+            const uint64_t EstimatedDistance =
+                FragmentClusters[SourceCluster].Size - SourceOffset +
+                TargetOffset;
+            if (EstimatedDistance < LongestJumpSpan)
+              continue;
+          }
+          if (TargetCluster + 1 == SourceCluster) {
+            const uint64_t EstimatedDistance =
+                SourceOffset + FragmentClusters[TargetCluster].Size -
+                TargetOffset;
+            if (EstimatedDistance < LongestJumpSpan)
+              continue;
+          }
+
+          CrossClusterBranches.push_back(
+              {&Inst, &BB, TargetBB, SourceCluster, TargetCluster});
+        }
+      }
+    }
+  };
+
+  collectCrossClusterBranches();
 }
 
 Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
