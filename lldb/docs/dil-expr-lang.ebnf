@@ -5,12 +5,14 @@
 
 expression = assignment_expression ;
 
-assignment_expression = inclusive_or_expression
-                      | inclusive_or_expression assignment_operator assignment_expression ;
+assignment_expression = pure_expression
+                      | pure_expression assignment_operator pure_expression ;
 
 assignment_operator = "="
                     | "+="
                     | "-=" ;
+
+pure_expression = inclusive_or_expression ;
 
 inclusive_or_expression = exclusive_or_expression {"|" exclusive_or_expression} ;
 
@@ -37,15 +39,15 @@ unary_expression = postfix_expression
 unary_operator = "*" | "&" | "+" | "-" | "~";
 
 postfix_expression = primary_expression
-                   | postfix_expression "[" expression "]"
-                   | postfix_expression "[" expression ":" expression "]"
+                   | postfix_expression "[" pure_expression "]"
+                   | postfix_expression "[" pure_expression ":" pure_expression "]"
                    | postfix_expression "." id_expression
                    | postfix_expression "->" id_expression ;
 
 primary_expression = numeric_literal
                    | boolean_literal
                    | id_expression
-                   | "(" expression ")" ;
+                   | "(" pure_expression ")" ;
 
 id_expression = unqualified_id
               | qualified_id

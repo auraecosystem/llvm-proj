@@ -143,7 +143,7 @@ ASTNodeUP DILParser::ParseExpression() { return ParseAssignmentExpression(); }
 //    "-="
 //
 ASTNodeUP DILParser::ParseAssignmentExpression() {
-  auto lhs = ParseInclusiveOrExpression();
+  auto lhs = ParsePureExpression();
   assert(lhs && "ASTNodeUP must not contain a nullptr");
 
   // Check if it's an assignment expression.
@@ -151,13 +151,22 @@ ASTNodeUP DILParser::ParseAssignmentExpression() {
     // That's an assignment!
     Token token = CurToken();
     m_dil_lexer.Advance();
-    auto rhs = ParseAssignmentExpression();
+    auto rhs = ParsePureExpression();
     assert(rhs && "ASTNodeUP must not contain a nullptr");
     lhs = std::make_unique<BinaryOpNode>(
         token.GetLocation(), GetBinaryOpKindFromToken(token.GetKind()),
         std::move(lhs), std::move(rhs));
   }
   return lhs;
+}
+
+// Parse a pure expression without side effects.
+//
+//  pure_expression:
+//    inclusive_or_expression
+//
+ASTNodeUP DILParser::ParsePureExpression() {
+  return ParseInclusiveOrExpression();
 }
 
 // Parse an inclusive_or_expression.
@@ -367,8 +376,8 @@ ASTNodeUP DILParser::ParseCastExpression() {
 //    "~"
 //
 ASTNodeUP DILParser::ParseUnaryExpression() {
-  if (CurToken().IsOneOf(
-          {Token::amp, Token::star, Token::minus, Token::plus, Token::tilde})) {
+  if (CurToken().IsOneOf({Token::amp, Token::star, Token::minus, Token::plus,
+                          Token::tilde, Token::minusminus, Token::plusplus})) {
     Token token = CurToken();
     uint32_t loc = token.GetLocation();
     m_dil_lexer.Advance();
@@ -390,6 +399,14 @@ ASTNodeUP DILParser::ParseUnaryExpression() {
     case Token::tilde:
       return std::make_unique<UnaryOpNode>(loc, UnaryOpKind::Not,
                                            std::move(rhs));
+    case Token::minusminus:
+      BailOut("Decrement operator is not supported. Use `-=` instead.",
+              CurToken().GetLocation(), CurToken().GetSpelling().length());
+      return std::make_unique<ErrorNode>();
+    case Token::plusplus:
+      BailOut("Increment operator is not supported. Use `+=` instead.",
+              CurToken().GetLocation(), CurToken().GetSpelling().length());
+      return std::make_unique<ErrorNode>();
     default:
       llvm_unreachable("invalid token kind");
     }
@@ -401,25 +418,26 @@ ASTNodeUP DILParser::ParseUnaryExpression() {
 //
 //  postfix_expression:
 //    primary_expression
-//    postfix_expression "[" expression "]"
-//    postfix_expression "[" expression ":" expression "]"
+//    postfix_expression "[" pure_expression "]"
+//    postfix_expression "[" pure_expression ":" pure_expression "]"
 //    postfix_expression "." id_expression
 //    postfix_expression "->" id_expression
 //
 ASTNodeUP DILParser::ParsePostfixExpression() {
   ASTNodeUP lhs = ParsePrimaryExpression();
   assert(lhs && "ASTNodeUP must not contain a nullptr");
-  while (CurToken().IsOneOf({Token::l_square, Token::period, Token::arrow})) {
+  while (CurToken().IsOneOf({Token::l_square, Token::period, Token::arrow,
+                             Token::minusminus, Token::plusplus})) {
     uint32_t loc = CurToken().GetLocation();
     Token token = CurToken();
     switch (token.GetKind()) {
     case Token::l_square: {
       m_dil_lexer.Advance();
-      ASTNodeUP index = ParseExpression();
+      ASTNodeUP index = ParsePureExpression();
       assert(index && "ASTNodeUP must not contain a nullptr");
       if (CurToken().GetKind() == Token::colon) {
         m_dil_lexer.Advance();
-        ASTNodeUP last_index = ParseExpression();
+        ASTNodeUP last_index = ParsePureExpression();
         assert(last_index && "ASTNodeUP must not contain a nullptr");
         lhs = std::make_unique<BitFieldExtractionNode>(
             loc, std::move(lhs), std::move(index), std::move(last_index));
@@ -445,6 +463,14 @@ ASTNodeUP DILParser::ParsePostfixExpression() {
           token.GetKind() == Token::arrow, member_id);
       break;
     }
+    case Token::minusminus:
+      BailOut("Decrement operator is not supported. Use `-=` instead.",
+              CurToken().GetLocation(), CurToken().GetSpelling().length());
+      return std::make_unique<ErrorNode>();
+    case Token::plusplus:
+      BailOut("Increment operator is not supported. Use `+=` instead.",
+              CurToken().GetLocation(), CurToken().GetSpelling().length());
+      return std::make_unique<ErrorNode>();
     default:
       llvm_unreachable("invalid token");
     }
@@ -459,7 +485,7 @@ ASTNodeUP DILParser::ParsePostfixExpression() {
 //    numeric_literal
 //    boolean_literal
 //    id_expression
-//    "(" expression ")"
+//    "(" pure_expression ")"
 //
 ASTNodeUP DILParser::ParsePrimaryExpression() {
   if (CurToken().IsOneOf({Token::integer_constant, Token::float_constant}))
@@ -478,7 +504,7 @@ ASTNodeUP DILParser::ParsePrimaryExpression() {
 
   if (CurToken().Is(Token::l_paren)) {
     m_dil_lexer.Advance();
-    auto expr = ParseExpression();
+    auto expr = ParsePureExpression();
     Expect(Token::r_paren);
     m_dil_lexer.Advance();
     return expr;
@@ -920,6 +946,10 @@ ASTNodeUP DILParser::ParseFloatingPointLiteral() {
 }
 
 void DILParser::Expect(Token::Kind kind) {
+  if (CurToken().IsOneOf({Token::equal, Token::plusequal, Token::minusequal})) {
+    BailOut("Assignment is allowed only at top level.",
+            CurToken().GetLocation(), CurToken().GetSpelling().length());
+  }
   if (CurToken().IsNot(kind)) {
     BailOut(llvm::formatv("expected {0}, got: {1}", kind, CurToken()),
             CurToken().GetLocation(), CurToken().GetSpelling().length());
