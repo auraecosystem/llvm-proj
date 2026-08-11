@@ -73,6 +73,37 @@ define i1 @icmp_eq_urem_dividend_extra_use(i32 %x, i32 %y) {
   ret i1 %cmp
 }
 
+; Preserve the umax simplification after replacing the comparison.
+
+declare i64 @llvm.umax.i64(i64, i64)
+
+define i64 @icmp_eq_urem_dividend_umax(i64 %x, i64 %y) {
+; CHECK-LABEL: define i64 @icmp_eq_urem_dividend_umax(
+; CHECK-SAME: i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; CHECK-NEXT:  [[ENTRY:.*:]]
+; CHECK-NEXT:    [[CMP:%.*]] = icmp ult i64 [[X]], [[Y]]
+; CHECK-NEXT:    br i1 [[CMP]], label %[[EXIT:.*]], label %[[BODY:.*]]
+; CHECK:       [[BODY]]:
+; CHECK-NEXT:    [[REM:%.*]] = urem i64 [[X]], [[Y]]
+; CHECK-NEXT:    [[SUB:%.*]] = sub nuw i64 [[X]], [[REM]]
+; CHECK-NEXT:    ret i64 [[SUB]]
+; CHECK:       [[EXIT]]:
+; CHECK-NEXT:    ret i64 0
+;
+entry:
+  %rem = urem i64 %x, %y
+  %sub = sub nuw i64 %x, %rem
+  %cmp = icmp eq i64 %x, %rem
+  br i1 %cmp, label %exit, label %body
+
+body:
+  %umax = call i64 @llvm.umax.i64(i64 %sub, i64 1)
+  ret i64 %umax
+
+exit:
+  ret i64 0
+}
+
 ; Tests that must not fold.
 
 ; The value compared with the remainder must be its dividend.
