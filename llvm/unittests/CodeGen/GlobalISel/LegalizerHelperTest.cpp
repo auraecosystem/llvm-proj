@@ -247,9 +247,8 @@ TEST_F(AArch64GISelMITest, LowerBitCountingCTTZ1) {
   EXPECT_TRUE(CheckMachineFunction(*MF, CheckStr)) << *MF;
 }
 
-// FIXME: narrowing a saturating conversion is not valid -- it saturates to the
-// bounds of the narrower type, and the result recorded here is additionally
-// zero-extended rather than sign-extended.
+// Saturating fp-to-int conversions clamp to the bounds of their result type, so
+// they cannot be narrowed.
 TEST_F(AArch64GISelMITest, NarrowScalarFPTOI_SAT) {
   setUp();
   if (!TM)
@@ -271,9 +270,9 @@ TEST_F(AArch64GISelMITest, NarrowScalarFPTOI_SAT) {
   DummyGISelObserver Observer;
   LegalizerHelper Helper(*MF, Info, Observer, B);
 
-  EXPECT_EQ(LegalizerHelper::LegalizeResult::Legalized,
+  EXPECT_EQ(LegalizerHelper::LegalizeResult::UnableToLegalize,
             Helper.narrowScalar(*Signed, 0, LLT::scalar(64)));
-  EXPECT_EQ(LegalizerHelper::LegalizeResult::Legalized,
+  EXPECT_EQ(LegalizerHelper::LegalizeResult::UnableToLegalize,
             Helper.narrowScalar(*Unsigned, 0, LLT::scalar(64)));
 }
 

@@ -575,7 +575,12 @@ Convert between integer and floating point.
 G_FPTOSI_SAT, G_FPTOUI_SAT
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Saturating convert between integer and floating point.
+Saturating convert between integer and floating point. Values outside the range
+of the result type saturate to its bounds, and NaN converts to zero.
+
+The saturation bounds are those of the result type, so these cannot be narrowed:
+converting at a narrower width saturates to the wrong bounds even when every
+finite value of the source fits in it.
 
 G_FABS
 ^^^^^^
