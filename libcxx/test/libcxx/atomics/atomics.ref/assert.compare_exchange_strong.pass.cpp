@@ -9,7 +9,6 @@
 // REQUIRES: can-test-hardening-assertions-extensive
 // UNSUPPORTED: c++03, c++11, c++14, c++17
 // ADDITIONAL_COMPILE_FLAGS: -Wno-user-defined-warnings
-
 // <atomic>
 
 // bool compare_exchange_strong(T& expected, T desired, memory_order success, memory_order failure) const noexcept;
