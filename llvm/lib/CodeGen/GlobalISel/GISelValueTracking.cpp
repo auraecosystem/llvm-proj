@@ -834,13 +834,6 @@ void GISelValueTracking::computeKnownBitsImpl(Register R, KnownBits &Known,
     else if(Known2.isNegative())
       Known.makeNegative();
     break;
-  }
-  case TargetOpcode::G_FPTOUI_SAT: {
-    // get  scalarsizein bits of the destination type and set all bits to zero
-    Register Reg = MI.getOperand(2).getReg();
-    unsigned DestSize = MRI.getType(Reg).getScalarSizeInBits();
-    Known.Zero |= APInt::getBitsSetFrom(BitWidth, DestSize);
-    break;
   } 
   case TargetOpcode::G_MERGE_VALUES: {
     unsigned NumOps = MI.getNumOperands();
