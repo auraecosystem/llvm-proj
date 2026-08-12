@@ -46,6 +46,14 @@ const SCEV *getSCEVExprForVPValue(const VPValue *V,
                                   PredicatedScalarEvolution &PSE,
                                   const Loop *L = nullptr);
 
+/// Digs out a stride for \p Ptr, and returns a tuple of the start, step
+/// constant, and the AddRec's wrap flags. Returns std::nullopt when no valid
+/// stride is found. It is up to the caller to check that the step constant can
+/// actually be used with any possibly-rewritten pointer-offset computations.
+std::optional<std::tuple<const SCEV *, APInt, SCEVNoWrapFlags>>
+getPointerStride(const VPValue *Ptr, PredicatedScalarEvolution &PSE,
+                 const Loop &L);
+
 /// Returns true if \p Addr is an address SCEV that can be passed to
 /// TTI::getAddressComputationCost, i.e. the address SCEV is loop invariant, an
 /// affine AddRec (i.e. induction ), or an add expression of such operands or a
