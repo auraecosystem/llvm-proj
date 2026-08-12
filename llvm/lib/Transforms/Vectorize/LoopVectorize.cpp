@@ -413,6 +413,12 @@ static cl::opt<bool> EnableEarlyExitVectorizationWithSideEffects(
     cl::desc("Enable vectorization of early exit loops with uncountable exits "
              "and side effects"));
 
+static cl::opt<bool>
+    UsePartialReduceByDefault("use-partial-reduce-by-default", cl::init(false),
+                              cl::Hidden,
+                              cl::desc("Use partial reduction intrinsics for "
+                                       "all supported unordered reductions."));
+
 // Returns true if the epilogue VF has been set to a non-zero value other than
 // VF=1 (scalar).
 static bool hasForcedEpilogueVF() {
@@ -6857,7 +6863,7 @@ VPlanPtr LoopVectorizationPlanner::tryToBuildVPlan(VPlanPtr Plan,
   // and mulacc-reduction are implemented.
   if (!CM.foldTailWithEVL()) {
     RUN_VPLAN_PASS(VPlanTransforms::createPartialReductions, *Plan, CostCtx,
-                   Range);
+                   Range, UsePartialReduceByDefault);
     RUN_VPLAN_PASS(VPlanTransforms::convertToAbstractRecipes, *Plan, CostCtx,
                    Range);
   }
