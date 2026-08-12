@@ -706,8 +706,7 @@ class TestXMLRegisterTypeFlags(GDBRemoteTestBase):
     @skipIfXmlSupportMissing
     @skipIfRemote
     def test_enum_duplicated(self):
-        """Check that lldb only uses the last instance of enums with the same
-        id."""
+        """Check that lldb uses the first instance of enums with the same id."""
         self.setup_register_test(
             """\
           <enum id="some_enum" size="4">
@@ -724,8 +723,52 @@ class TestXMLRegisterTypeFlags(GDBRemoteTestBase):
           <reg name="cpsr" regnum="33" bitsize="32" type="cpsr_flags"/>"""
         )
 
-        self.expect("register info cpsr", patterns=["E: 1 = def$"])
-        self.expect("register read cpsr", patterns=[r"\(E = def\)$"])
+        self.expect("register info cpsr", patterns=["E: 1 = abc$"])
+        self.expect("register read cpsr", patterns=[r"\(E = abc\)$"])
+
+    @skipIfXmlSupportMissing
+    @skipIfRemote
+    def test_duplicate_enum_flags_id(self):
+        # If two elements are of the same type and have the same ID, the first
+        # one to be found wins. If they have different types, because we look
+        # for enums first, enums win over flags.
+        self.setup_register_test(
+            """\
+          <enum id="duplicated_id" size="8">
+            <evalue name="foo_1" value="1"/>
+          </enum>
+          <flags id="duplicated_id" size="4">
+            <field name="incorrect" start="0" end="0"/>
+          </flags>
+          <flags id="duplicated_id_2" size="8">
+            <field name="A" start="0" end="0" type="duplicated_id"/>
+            <field name="B" start="1" end="1" type="duplicated_id_2"/>
+          </flags>
+          <enum id="duplicated_id_2" size="8">
+            <evalue name="pc_enum_0" value="0"/>
+          </enum>
+          <flags id="pc_flags" size="8">
+            <field name="A" start="0" end="0" type="duplicated_id_2"/>
+          </flags>
+          <reg name="pc" bitsize="64" type="pc_flags"/>
+          <reg name="x0" regnum="0" bitsize="64" type="duplicated_id_2"/>
+          <reg name="cpsr" regnum="33" bitsize="32" type="duplicated_id"/>"""
+        )
+
+        # Check that a later flags is ignored in favour of an earlier enum.
+        # The "duplicated_id" enum wins over the "duplicated_id" flags.
+        # So cpsr does not have a flags type.
+        self.expect("register read cpsr", substrs=["(incorrect"], matching=False)
+
+        # Check that an earlier flags is ignored in favour of a later enum.
+        # The "duplicated_id" enum is parsed and used by x0's field A,
+        # but x0's flags "duplicated_id_2" is ignored because of the
+        # "duplicated_id_2" enum found previously. So x0 has no flags.
+        self.expect("register read x0", substrs=["A = "], matching=False)
+
+        # Prove we did parse the "duplicated_id_2" enum, which the PC's flags
+        # uses.
+        self.expect("register read pc", substrs=["(A = pc_enum_0)"])
 
     @skipIfXmlSupportMissing
     @skipIfRemote
@@ -1054,3 +1097,77 @@ class TestXMLRegisterTypeFlags(GDBRemoteTestBase):
         )
 
         self.expect("register read x0", patterns=[r"\(foo = foo_1, foo = foo_0\)$"])
+
+    @skipIfXmlSupportMissing
+    @skipIfRemote
+    def test_duplicate_ids_between_features(self):
+        self.setup_multidoc_test(
+            {
+                "target.xml": dedent(
+                    """\
+              <?xml version="1.0"?>
+              <target version="1.0">
+                <architecture>aarch64</architecture>
+                <feature name="org.gnu.gdb.aarch64.other_feature">
+                  <flags id="x0_flags" size="8">
+                    <field name="first_flags_set" start="0" end="0"/>
+                  </flags>
+                </feature>
+                <feature name="org.gnu.gdb.aarch64.core">
+                  <flags id="x0_flags" size="8">
+                    <field name="second_flags_set" start="0" end="0"/>
+                  </flags>
+                  <reg name="pc" bitsize="64"/>
+                  <reg name="x0" regnum="0" bitsize="64" type="x0_flags"/>
+                </feature>
+              </target>"""
+                )
+            }
+        )
+
+        # We incorrectly assume that ids are unique across all feature elements.
+        # https://github.com/llvm/llvm-project/issues/214444
+        # This means that the x0_flags from other_feature makes us ignore the
+        # x0_flags in core. Which is the one that we should be using.
+        self.expect("register read x0", substrs=["(first_flags_set = 1)"])
+
+    @skipIfXmlSupportMissing
+    @skipIfRemote
+    def test_duplicate_ids_between_documents(self):
+        self.setup_multidoc_test(
+            {
+                "target.xml": dedent(
+                    """\
+              <?xml version="1.0"?>
+              <target version="1.0">
+                <architecture>aarch64</architecture>
+                <xi:include href="flags.xml"/>
+                <feature name="org.gnu.gdb.aarch64.core">
+                  <flags id="x0_flags" size="8">
+                    <field name="core_flags_set" start="0" end="0"/>
+                  </flags>
+                  <reg name="pc" bitsize="64"/>
+                  <reg name="x0" regnum="0" bitsize="64" type="x0_flags"/>
+                </feature>
+              </target>"""
+                ),
+                "flags.xml": dedent(
+                    """\
+                <feature name="org.gnu.gdb.aarch64.other_feature">
+                  <flags id="x0_flags" size="8">
+                    <field name="included_flags_set" start="0" end="0"/>
+                  </flags>
+                </feature>
+                    """
+                ),
+            }
+        )
+
+        # Everything in the first document is parsed before the included document.
+        # This means that the flags in target.xml are seen first and the ones
+        # in flags.xml are ignored.
+        # FIXME: It is likely that we are supposed to parse the included file at
+        # the point where it is included, before parsing the rest of the current
+        # file.
+        # https://github.com/llvm/llvm-project/issues/214444
+        self.expect("register read x0", substrs=["(core_flags_set = 1)"])
