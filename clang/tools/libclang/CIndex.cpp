@@ -2808,6 +2808,7 @@ void OMPClauseEnqueue::VisitOMPDoacrossClause(const OMPDoacrossClause *C) {
 void OMPClauseEnqueue::VisitOMPXAttributeClause(const OMPXAttributeClause *C) {
 }
 void OMPClauseEnqueue::VisitOMPXBareClause(const OMPXBareClause *C) {}
+void OMPClauseEnqueue::VisitOMPXNameClause(const OMPXNameClause *C) {}
 
 } // namespace
 
