@@ -7632,8 +7632,14 @@ SDValue SystemZTargetLowering::combineExtract(const SDLoc &DL, EVT ResVT,
       // We're extracting the low part of one operand of the BUILD_VECTOR.
       Op = Op.getOperand(End / OpBytesPerElement - 1);
       if (!Op.getValueType().isInteger()) {
-        EVT VT = MVT::getIntegerVT(Op.getValueSizeInBits());
-        Op = DAG.getNode(ISD::BITCAST, DL, VT, Op);
+        if (Op.getValueType() == MVT::f16) {
+          assert(Subtarget.hasVector() && "canTreatAsByteVector was true");
+          Op = SDValue(DAG.getMachineNode(SystemZ::LFER_16, DL, MVT::i32, Op),
+                       0);
+        } else {
+          EVT VT = MVT::getIntegerVT(Op.getValueSizeInBits());
+          Op = DAG.getNode(ISD::BITCAST, DL, VT, Op);
+        }
         DCI.AddToWorklist(Op.getNode());
       }
       EVT VT = MVT::getIntegerVT(ResVT.getSizeInBits());
