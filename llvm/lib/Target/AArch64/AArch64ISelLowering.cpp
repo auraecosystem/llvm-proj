@@ -27732,6 +27732,23 @@ static SDValue performSTORECombine(SDNode *N,
     }
   }
 
+  // For stores that save constant <2 x i64> values, use two mov instructions
+  // and a stp instruction if both i64 are elligable mov immediate values.
+  if (Value.getValueType() == MVT::v2i64 && Value.getNumOperands() == 2) {
+    auto FV = Value.getOperand(0);
+    auto SV = Value.getOperand(1);
+    auto *FC = dyn_cast<ConstantSDNode>(FV.getNode());
+    auto *SC = dyn_cast<ConstantSDNode>(SV.getNode());
+    if (FC && SC && AArch64_AM::isAnyMOVWMovAlias(FC->getZExtValue(), 64) &&
+        AArch64_AM::isAnyMOVWMovAlias(SC->getZExtValue(), 64)) {
+      if (DAG.getDataLayout().isBigEndian())
+        std::swap(FV, SV);
+      return DAG.getMemIntrinsicNode(
+          AArch64ISD::STP, DL, DAG.getVTList(MVT::Other), {Chain, FV, SV, Ptr},
+          MemVT, ST->getMemOperand());
+    }
+  }
+
   // This is an integer vector_extract_elt followed by a (possibly truncating)
   // store. We may be able to replace this with a store of an FP subregister.
   if (DCI.isAfterLegalizeDAG() && ST->isUnindexed() &&
