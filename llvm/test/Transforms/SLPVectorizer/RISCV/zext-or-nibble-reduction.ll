@@ -112,9 +112,10 @@ define i64 @test_i32_pack(ptr %src) {
 ; CHECK-NEXT:    [[P4:%.*]] = getelementptr inbounds nuw i8, ptr [[SRC]], i64 4
 ; CHECK-NEXT:    [[TMP0:%.*]] = load <4 x i8>, ptr [[P4]], align 1
 ; CHECK-NEXT:    [[TMP1:%.*]] = and <4 x i8> [[TMP0]], splat (i8 15)
-; CHECK-NEXT:    [[TMP2:%.*]] = zext <4 x i8> [[TMP1]] to <4 x i64>
-; CHECK-NEXT:    [[TMP3:%.*]] = shl nuw nsw <4 x i64> [[TMP2]], <i64 16, i64 20, i64 24, i64 28>
-; CHECK-NEXT:    [[TMP4:%.*]] = call i64 @llvm.vector.reduce.or.v4i64(<4 x i64> [[TMP3]])
+; CHECK-NEXT:    [[TMP2:%.*]] = zext <4 x i8> [[TMP1]] to <4 x i32>
+; CHECK-NEXT:    [[TMP3:%.*]] = shl <4 x i32> [[TMP2]], <i32 16, i32 20, i32 24, i32 28>
+; CHECK-NEXT:    [[TMP5:%.*]] = call i32 @llvm.vector.reduce.or.v4i32(<4 x i32> [[TMP3]])
+; CHECK-NEXT:    [[TMP4:%.*]] = zext i32 [[TMP5]] to i64
 ; CHECK-NEXT:    [[TMP6:%.*]] = or i64 [[TMP4]], [[OR0]]
 ; CHECK-NEXT:    ret i64 [[TMP6]]
 ;
