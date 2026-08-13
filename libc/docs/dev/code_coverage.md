@@ -1,24 +1,35 @@
 (code_coverage)=
 
-# How to Run Code Coverage and MC/DC Locally
+# Code Coverage and MC/DC in LLVM-libc
 
-LLVM-libc provides native support for generating statement, branch, and Modified Condition / Decision Coverage (MC/DC) reports locally. Because LLVM-libc runs in a freestanding environment without linking against a host standard library, coverage profile counters and boolean bitmasks are captured directly through Linux kernel system calls.
+LLVM-libc provides native support for generating statement, branch, and Modified Condition / Decision Coverage (MC/DC) reports locally. 
+
+Because LLVM-libc unit tests execute in a hermetic freestanding environment (`-nostdlib`, `-ffreestanding`), profiling counter buffers are allocated via `SYS_mmap` and written to disk directly via Linux kernel system calls (`SYS_open`, `SYS_write`), completely eliminating dependencies on a hosted C standard library.
+
+---
+
+## Types of Coverage Supported
+
+1. **Statement and Branch Coverage:**  
+   Tracks executed lines and verifies whether conditional branches took both true and false paths. Minimal runtime overhead (~3 minutes).
+2. **Modified Condition / Decision Coverage (MC/DC):**  
+   Safety-critical coverage (mandated by DO-178C Level A and ISO 26262 ASIL-D) verifying that each atomic boolean condition within compound expressions (such as `if (A || B)`) independently affects the decision outcome.
 
 ---
 
 ## Prerequisites
 
-* **Compiler:** Clang 18 or newer (Clang 21+ recommended for MC/DC).
-* **LLVM Profiling Tools:** `llvm-profdata` and `llvm-cov` matching the Clang version.
+* **Compiler:** Clang 18+ (Clang 21+ required for MC/DC support).
+* **LLVM Profiling Utilities:** `llvm-profdata` and `llvm-cov` matching the Clang version.
 * **Build System:** CMake 3.28+ and Ninja.
 
 ---
 
 ## CMake Configuration
 
-Configure CMake as a standalone runtime build via `-S runtimes`.
+Configure LLVM-libc as a standalone runtime build using `-S runtimes`.
 
-### 1. Standard Statement & Branch Coverage
+### Option A: Standard Statement & Branch Coverage
 
 ```bash
 cmake -G Ninja -S runtimes -B build-cov \
@@ -29,13 +40,12 @@ cmake -G Ninja -S runtimes -B build-cov \
   -DLLVM_LIBC_FULL_BUILD=ON \
   -DLLVM_LIBC_ENABLE_COVERAGE=ON \
   -DLIBC_TEST_UNIT_TEST_ONLY=ON \
-  -DLIBC_TEST_SKIP_DEATH_TESTS=ON \
-  -DLIBC_TEST_SKIP_SHARED_TESTS=ON
+  -DLIBC_TEST_SKIP_DEATH_TESTS=ON
 ```
 
-### 2. MC/DC Coverage (Modified Condition / Decision Coverage)
+### Option B: MC/DC Coverage (Statement, Branch & Boolean Conditions)
 
-To enable MC/DC tracking in addition to statement and branch coverage, add `-DLIBC_ENABLE_MCDC=ON`:
+Add `-DLIBC_ENABLE_MCDC=ON` to instrument boolean decisions:
 
 ```bash
 cmake -G Ninja -S runtimes -B build-cov \
@@ -47,69 +57,137 @@ cmake -G Ninja -S runtimes -B build-cov \
   -DLLVM_LIBC_ENABLE_COVERAGE=ON \
   -DLIBC_ENABLE_MCDC=ON \
   -DLIBC_TEST_UNIT_TEST_ONLY=ON \
-  -DLIBC_TEST_SKIP_DEATH_TESTS=ON \
-  -DLIBC_TEST_SKIP_SHARED_TESTS=ON
+  -DLIBC_TEST_SKIP_DEATH_TESTS=ON
 ```
 
 ---
 
-## Running Coverage Locally on a Single Function / File
+## Workflow 1: Single-Target Coverage (Fast Iteration)
 
-To measure coverage on a specific function (e.g., `isalnum` or `memchr`):
+When modifying a single function (e.g. `libc/src/string/memchr.cpp`), you can compile, run, and view its coverage in seconds.
 
-### 1. Build the Targeted Unit Test
-
+### 1. Build and Run the Targeted Unit Test
 ```bash
-ninja -C build-cov libc.test.src.ctype.isalnum_test.__unit__
+# Clean previous profiles
+rm -f build-cov/libc_cov_*.profraw build-cov/libc_test.profdata
+
+# Build and execute the unit test
+ninja -C build-cov libc.test.src.string.memchr_test.__unit__
+```
+*(The test binary automatically writes `build-cov/libc_cov_<pid>.profraw` via direct Linux syscalls).*
+
+### 2. Merge the Profile
+```bash
+llvm-profdata merge -sparse build-cov/libc_cov_*.profraw -o build-cov/libc_test.profdata
 ```
 
-### 2. Execute the Test Binary with Profile Redirection
-
-```bash
-LLVM_PROFILE_FILE="build-cov/libc_%p.profraw" \
-  ./build-cov/libc/test/src/ctype/libc.test.src.ctype.isalnum_test.__unit__.__build__
-```
-
-### 3. Merge the Raw Profile
-
-```bash
-llvm-profdata merge -sparse build-cov/libc_*.profraw -o build-cov/libc_test.profdata
-```
-
-### 4. View Coverage Reports in the Terminal
+### 3. View Coverage in the Terminal
 
 **For MC/DC Truth Tables & Branch Counts:**
 ```bash
-llvm-cov show ./build-cov/libc/test/src/ctype/libc.test.src.ctype.isalnum_test.__unit__.__build__ \
+llvm-cov show ./build-cov/libc/test/src/string/libc.test.src.string.memchr_test.__unit__.__build__ \
   -instr-profile=build-cov/libc_test.profdata \
   --show-mcdc \
   --show-branches=count \
-  libc/src/ctype/isalnum.cpp
+  libc/src/string/memchr.cpp
 ```
 
 **For Standard Statement & Branch Coverage:**
 ```bash
-llvm-cov show ./build-cov/libc/test/src/ctype/libc.test.src.ctype.isalnum_test.__unit__.__build__ \
+llvm-cov show ./build-cov/libc/test/src/string/libc.test.src.string.memchr_test.__unit__.__build__ \
   -instr-profile=build-cov/libc_test.profdata \
   --show-branches=count \
-  libc/src/ctype/isalnum.cpp
+  libc/src/string/memchr.cpp
 ```
 
-Example MC/DC output:
+---
+
+## Workflow 2: Evaluating Pull Request Patch Diffs
+
+To evaluate line and MC/DC coverage specifically on lines modified in your git working tree:
+
+### 1. Export JSON Coverage & Generate Diff
+```bash
+# 1. Export coverage to JSON
+llvm-cov export ./build-cov/libc/test/src/string/libc.test.src.string.memchr_test.__unit__.__build__ \
+  -instr-profile=build-cov/libc_test.profdata > build-cov/coverage.json
+
+# 2. Generate unified diff against base commit
+git diff origin/main HEAD > build-cov/patch.diff
+
+# 3. Run the in-tree patch analyzer
+python3 libc/utils/coverage/patch_report.py build-cov/patch.diff build-cov/coverage.json
+```
+
+### 2. Understanding Tri-State Diff Highlighting
+The patch analyzer outputs an annotated diff:
+* `+` **(Green):** Line was executed, and all boolean decisions on that line are 100% verified.
+* `!` **(Orange/Yellow):** Line was executed, but contains unverified boolean sub-conditions (`// [PARTIAL MC/DC: C1 unverified]`).
+* `-` **(Red):** Line was never executed (`// [MISSED]`).
+
+---
+
+## Workflow 3: Full Codebase Coverage & HTML Dashboard
+
+To measure coverage across the entire LLVM-libc library:
+
+### 1. Run All Unit Tests
+```bash
+# Clean previous counters
+rm -f build-cov/libc_cov_*.profraw build-cov/libc_full.profdata
+
+# Run all unit tests with fault-tolerance
+ninja -k 0 -C build-cov check-libc-unit-tests || true
+```
+
+### 2. Merge All Profile Counters
+```bash
+llvm-profdata merge -sparse build-cov/libc_cov_*.profraw -o build-cov/libc_full.profdata
+```
+
+### 3. Generate Interactive HTML Dashboard
+```bash
+# Collect all test executables
+TEST_BINARIES=$(find build-cov/libc/test -type f -executable -name "*__build__" | sed 's/^/-object=/')
+FIRST_BIN=$(echo "$TEST_BINARIES" | head -n 1 | sed 's/^-object=//')
+OTHER_BINS=$(echo "$TEST_BINARIES" | tail -n +2)
+
+# Generate HTML report
+llvm-cov show \
+  -format=html \
+  -output-dir=coverage_html \
+  -instr-profile=build-cov/libc_full.profdata \
+  "$FIRST_BIN" $OTHER_BINS \
+  --show-directory-coverage \
+  --show-branches=count \
+  --show-mcdc \
+  --show-mcdc-summary \
+  -ignore-filename-regex=".*(test|utils).*"
+
+# View in browser
+xdg-open coverage_html/index.html
+```
+
+### 4. Print Full Subsystem Summary Table
+```bash
+llvm-cov export \
+  -format=text \
+  -instr-profile=build-cov/libc_full.profdata \
+  "$FIRST_BIN" $OTHER_BINS \
+  -ignore-filename-regex=".*(test|utils).*" > build-cov/coverage.json
+
+python3 libc/utils/coverage/full_report.py build-cov/coverage.json
+```
+
+---
+
+## Understanding MC/DC Diagnostics
+
+When running with `--show-mcdc`, `llvm-cov` prints truth tables for compound boolean expressions:
 
 ```
-   18|    517|LLVM_LIBC_FUNCTION(int, isalnum, (int c)) {
-   19|    517|  if (c < 0 || c > cpp::numeric_limits<unsigned char>::max())
+   19|    517|  if (c < 0 || c > 255)
   ------------------
-  |  Branch (19:7):  [True: 256, False: 261]
-  |  Branch (19:16): [True: 0,   False: 261]
-  ------------------
-  |---> MC/DC Decision Region (19:7) to (19:61)
-  |
-  |  Number of Conditions: 2
-  |     Condition C1 --> (19:7)  [c < 0]
-  |     Condition C2 --> (19:16) [c > max]
-  |
   |  Executed MC/DC Test Vectors:
   |     C1, C2    Result
   |  1 { F,  F  = F      }
@@ -119,107 +197,9 @@ Example MC/DC output:
   |  C2-Pair: not covered
   |  MC/DC Coverage for Decision: 50.00%
   ------------------
-   20|    256|    return 0;
-   21|    261|  return static_cast<int>(internal::isalnum(static_cast<char>(c)));
-   22|    517|}
 ```
 
-### 5. Run the In-Tree Patch Coverage Analyzer
-
-To generate a Markdown patch coverage summary against your current git diff:
-
-```bash
-# 1. Export coverage data to JSON
-llvm-cov export ./build-cov/libc/test/src/ctype/libc.test.src.ctype.isalnum_test.__unit__.__build__ \
-  -instr-profile=build-cov/libc_test.profdata > build-cov/coverage.json
-
-# 2. Generate unified diff against base commit
-git diff HEAD~1 HEAD > build-cov/patch.diff
-
-# 3. Run the patch analyzer
-python3 libc/utils/coverage/patch_report.py build-cov/patch.diff build-cov/coverage.json
-```
-
----
-
-## Running Full Codebase Coverage Locally
-
-To build and measure coverage across all unit tests in the entire LLVM-libc codebase:
-
-### 1. Clean Previous Profile Counters
-
-```bash
-rm -f build-cov/libc_cov_*.profraw build-cov/libc_full.profdata
-```
-
-### 2. Execute All Unit Tests Across the Codebase
-
-The `-k 0` flag ensures Ninja executes all targets across all subsystems even if an isolated test fails:
-
-```bash
-export LLVM_PROFILE_FILE="build-cov/libc_cov_%p.profraw"
-ninja -k 0 -C build-cov libc-unit-tests || true
-```
-
-### 3. Merge All Collected Raw Profiles
-
-```bash
-find build-cov -name "libc_cov_*.profraw" > build-cov/profraw_list.txt
-llvm-profdata merge -sparse --input-files=build-cov/profraw_list.txt -o build-cov/libc_full.profdata
-```
-
-### 4. Collect Test Executables and Export Coverage JSON
-
-```bash
-# Gather all test binaries
-EXECUTABLES=($(find build-cov -type f -executable -name "*__build__"))
-OBJECTS=("${EXECUTABLES[@]:1}")
-OBJECTS=("${OBJECTS[@]/#/-object=}")
-
-# Export JSON data
-llvm-cov export \
-  -format=text \
-  -instr-profile=build-cov/libc_full.profdata \
-  "${EXECUTABLES[0]}" "${OBJECTS[@]}" \
-  -ignore-filename-regex=".*(test|utils).*" > build-cov/coverage.json
-```
-
-### 5. Generate Interactive HTML Report
-
-**With MC/DC Truth Tables:**
-```bash
-llvm-cov show \
-  -format=html \
-  -output-dir=coverage_html \
-  -instr-profile=build-cov/libc_full.profdata \
-  "${EXECUTABLES[0]}" "${OBJECTS[@]}" \
-  --show-directory-coverage \
-  --show-branches=count \
-  --show-mcdc \
-  --show-mcdc-summary \
-  -ignore-filename-regex=".*(test|utils).*"
-```
-
-**For Standard Statement Coverage (without MC/DC):**
-```bash
-llvm-cov show \
-  -format=html \
-  -output-dir=coverage_html \
-  -instr-profile=build-cov/libc_full.profdata \
-  "${EXECUTABLES[0]}" "${OBJECTS[@]}" \
-  --show-directory-coverage \
-  --show-branches=count \
-  -ignore-filename-regex=".*(test|utils).*"
-```
-
-### 6. Print the Full Codebase Coverage Summary
-
-```bash
-python3 libc/utils/coverage/full_report.py build-cov/coverage.json
-```
-
-### 7. View the HTML Dashboard in Your Browser
-
-```bash
-xdg-open coverage_html/index.html
-```
+### How to Resolve "not covered" Diagnostics:
+* **`C1-Pair: covered: (1,2)`:** Condition 1 (`c < 0`) is fully verified because test vector 1 evaluates it as False and test vector 2 evaluates it as True, directly flipping the decision outcome.
+* **`C2-Pair: not covered`:** Condition 2 (`c > 255`) was never evaluated as True independently while $C_1$ was False.
+* **Action Required:** Add a unit test with `c = 256` to satisfy $C_2 = \text{True}$.
