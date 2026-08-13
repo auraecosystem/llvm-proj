@@ -492,14 +492,7 @@ private:
   void renderFixedPointScalarXForm(MachineInstrBuilder &MIB,
                                    const MachineInstr &MI, int OpIdx) const;
   unsigned getFixedPointWidthFromOperand(const MachineOperand &Root) const;
-  template <unsigned Width>
-  void renderFixedPointXForm(MachineInstrBuilder &MIB, const MachineInstr &MI,
-                             int OpIdx = -1) const;
-  void renderFixedPointXForm32(MachineInstrBuilder &MIB, const MachineInstr &MI,
-                               int OpIdx = -1) const;
-  void renderFixedPointXForm64(MachineInstrBuilder &MIB, const MachineInstr &MI,
-                               int OpIdx = -1) const;
-  void renderFixedPointXFormVec(MachineInstrBuilder &MIB,
+  void renderFixedPointXForm(MachineInstrBuilder &MIB,
                                 const MachineInstr &MI, int OpIdx = -1) const;
   void renderFixedPointRecipXFormVec(MachineInstrBuilder &MIB,
                                      const MachineInstr &MI,
@@ -8021,27 +8014,7 @@ void AArch64InstructionSelector::renderFixedPointImm(MachineInstrBuilder &MIB,
   (Renderer->front())(MIB);
 }
 
-template <unsigned Width>
-void AArch64InstructionSelector::renderFixedPointXForm(MachineInstrBuilder &MIB,
-                                                       const MachineInstr &MI,
-                                                       int OpIdx) const {
-  renderFixedPointImm(MIB, MI.getOperand(OpIdx), Width,
-                      /*isReciprocal*/ false);
-}
-
-void AArch64InstructionSelector::renderFixedPointXForm32(
-    MachineInstrBuilder &MIB, const MachineInstr &MI, int OpIdx) const {
-  // GIsel Renderers cannot use templates in .td so function name used to pass
-  // the width
-  renderFixedPointXForm<32>(MIB, MI, OpIdx);
-}
-
-void AArch64InstructionSelector::renderFixedPointXForm64(
-    MachineInstrBuilder &MIB, const MachineInstr &MI, int OpIdx) const {
-  renderFixedPointXForm<64>(MIB, MI, OpIdx);
-}
-
-void AArch64InstructionSelector::renderFixedPointXFormVec(
+void AArch64InstructionSelector::renderFixedPointXForm(
     MachineInstrBuilder &MIB, const MachineInstr &MI, int OpIdx) const {
   const MachineOperand &Root = MI.getOperand(OpIdx);
   unsigned Width = getFixedPointWidthFromOperand(Root);
