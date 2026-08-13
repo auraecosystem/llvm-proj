@@ -3683,6 +3683,13 @@ RISCVTTIImpl::enableMemCmpExpansion(bool OptSize, bool IsZeroCmp) const {
   if (!ST->hasStdExtZbb() && !ST->hasStdExtZbkb() && !IsZeroCmp)
     return Options;
 
+  // When the target cannot perform unaligned scalar accesses, opt into the
+  // natural-alignment filter in ExpandMemCmp: it keeps only the load sizes
+  // covered by the statically-known common pointer alignment (and falls back to
+  // the libcall when none fits), so expansion still happens for sufficiently
+  // aligned pointers without emitting unaligned loads.
+  Options.RequireNaturalAlignment = !ST->enableUnalignedScalarMem();
+
   Options.AllowOverlappingLoads = true;
   Options.MaxNumLoads = TLI->getMaxExpandSizeMemcmp(OptSize);
   Options.NumLoadsPerBlock = Options.MaxNumLoads;
