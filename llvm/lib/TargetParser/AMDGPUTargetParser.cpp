@@ -422,6 +422,48 @@ unsigned AMDGPU::getSGPRAllocGranule(Triple::SubArchType SubArch) {
   return 8;
 }
 
+// "Per CU" really means "per whatever functional block the waves of a workgroup
+// must share". A gfx10+ CU that supports WGP mode contains two SIMDs, so CU
+// mode yields two EUs and WGP mode four (a WGP spans two CUs). Everything else
+// - pre- gfx10, and gfx12.5 (gfx10-insts but CU-only, no WGP support) - has a
+// four-SIMD block.
+static unsigned getEUsPerCUImpl(const AMDGPUFeatureBitset &Features,
+                                bool CuMode) {
+  if (Features.test(FEAT_GFX10_INSTS) && Features.test(FEAT_SUPPORTS_WGP) &&
+      CuMode)
+    return 2;
+  return 4;
+}
+
+unsigned AMDGPU::getEUsPerCU(GPUKind AK, bool CuMode) {
+  return getEUsPerCUImpl(getFeatureBitset(AK), CuMode);
+}
+
+unsigned AMDGPU::getEUsPerCU(Triple::SubArchType SubArch, bool CuMode) {
+  return getEUsPerCUImpl(getFeatureBitset(getGPUKindFromSubArch(SubArch)),
+                         CuMode);
+}
+
+// gfx90a+ share a unified VGPR/AGPR register file (gfx90a-insts) and cap at 8.
+// Pre-gfx10 caps at 10; gfx10.3 and every later generation (which carry
+// gfx10-3-insts) cap at 16; other gfx10 at 20.
+// FIXME: Need to take scratch memory into account.
+static unsigned getMaxWavesPerEUImpl(const AMDGPUFeatureBitset &Features) {
+  if (Features.test(FEAT_GFX90A_INSTS))
+    return 8;
+  if (!Features.test(FEAT_GFX10_INSTS))
+    return 10;
+  return Features.test(FEAT_GFX10_3_INSTS) ? 16 : 20;
+}
+
+unsigned AMDGPU::getMaxWavesPerEU(GPUKind AK) {
+  return getMaxWavesPerEUImpl(getFeatureBitset(AK));
+}
+
+unsigned AMDGPU::getMaxWavesPerEU(Triple::SubArchType SubArch) {
+  return getMaxWavesPerEUImpl(getFeatureBitset(getGPUKindFromSubArch(SubArch)));
+}
+
 StringRef AMDGPU::getCanonicalArchName(const Triple &T, StringRef Arch) {
   assert(T.isAMDGPU());
   auto ProcKind = T.isAMDGCN() ? parseArchAMDGCN(Arch) : parseArchR600(Arch);
