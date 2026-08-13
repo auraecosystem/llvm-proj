@@ -724,6 +724,10 @@ public:
   /// V and this instruction.
   LLVM_ABI void andIRFlags(const Value *V);
 
+  /// Logical 'and' of any supported wrapping, exact, and fast-math flags of
+  /// V and this instruction, as well as finding a common alignment.
+  LLVM_ABI void andIRAnnotations(const Value *V);
+
   /// Merge 2 debug locations and apply it to the Instruction. If the
   /// instruction is a CallIns, we need to traverse the inline chain to find
   /// the common scope. This is not efficient for N-way merging as each time

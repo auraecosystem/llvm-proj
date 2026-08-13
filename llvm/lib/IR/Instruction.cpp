@@ -768,6 +768,25 @@ void Instruction::copyIRFlags(const Value *V, bool IncludeWrapFlags) {
       DestICmp->setSameSign(SrcICmp->hasSameSign());
 }
 
+void Instruction::andIRAnnotations(const Value *V) {
+  andIRFlags(V);
+
+  auto HasLoadStoreAlignment = [](const Value *V) {
+    return isa<LoadInst>(V) || isa<StoreInst>(V);
+  };
+  if (HasLoadStoreAlignment(this) && HasLoadStoreAlignment(V)) {
+    Align ThisAlign = getLoadStoreAlignment(this);
+    Align OtherAlign = getLoadStoreAlignment(V);
+    Align Common = std::min(ThisAlign, OtherAlign);
+
+    assert(isAligned(Common, OtherAlign.value()) &&
+           "Common alignment doesn't satisfy other value's alignment?");
+    assert(isAligned(Common, ThisAlign.value()) &&
+           "Common alignment doesn't satisfy this value's alignment?");
+    setLoadStoreAlignment(this, Common);
+  }
+}
+
 void Instruction::andIRFlags(const Value *V) {
   if (auto *OB = dyn_cast<OverflowingBinaryOperator>(V)) {
     if (isa<OverflowingBinaryOperator>(this)) {
