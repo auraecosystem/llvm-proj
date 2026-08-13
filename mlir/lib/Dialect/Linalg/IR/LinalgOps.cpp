@@ -5114,6 +5114,185 @@ Speculation::Speculatability ElementwiseOp::getSpeculatability() {
   return getGenericSpeculatabilityImpl(cast<LinalgOp>(getOperation()));
 }
 
+/// Check if the given elementwise op is a binary mul.
+static bool isElementwiseMul(ElementwiseOp op) {
+  auto groupAndKind = getArityGroupAndKind(op.getKind());
+  return groupAndKind.arityGroup == ElementwiseArityGroup::Binary &&
+         groupAndKind.kind.binaryFn == BinaryFn::mul;
+}
+
+/// Check if the given operation is a linalg multiplication operation.
+static bool isLinalgMul(Operation *op) {
+  if (auto elemOp = dyn_cast_or_null<ElementwiseOp>(op))
+    return isElementwiseMul(elemOp);
+  return isa_and_nonnull<linalg::MulOp>(op);
+}
+
+/// Multiply two scalar attributes and return the result.
+/// Returns nullptr if the multiplication fails or types are incompatible.
+static TypedAttr mulScalarAttrs(TypedAttr lhs, TypedAttr rhs) {
+  Type lhsType = lhs.getType();
+  Type rhsType = rhs.getType();
+
+  // Both must be the same type
+  if (lhsType != rhsType)
+    return nullptr;
+
+  // Handle integer types
+  if (auto intType = dyn_cast<IntegerType>(lhsType)) {
+    auto lhsInt = dyn_cast<IntegerAttr>(lhs);
+    auto rhsInt = dyn_cast<IntegerAttr>(rhs);
+    if (!lhsInt || !rhsInt)
+      return nullptr;
+
+    APInt result = lhsInt.getValue() * rhsInt.getValue();
+    return IntegerAttr::get(intType, result);
+  }
+
+  // Handle float types
+  if (isa<FloatType>(lhsType)) {
+    auto lhsFloat = dyn_cast<FloatAttr>(lhs);
+    auto rhsFloat = dyn_cast<FloatAttr>(rhs);
+    if (!lhsFloat || !rhsFloat)
+      return nullptr;
+
+    APFloat result = lhsFloat.getValue();
+    result.multiply(rhsFloat.getValue(), APFloat::rmNearestTiesToEven);
+    return FloatAttr::get(lhsType, result);
+  }
+
+  return nullptr;
+}
+
+/// Try to extract the scalar constant value from a Value that is either:
+/// - a dense splat constant (tensor<...xf32> with all same elements), or
+/// - a scalar constant that was broadcast.
+/// Returns std::nullopt if the value is not a recognizable scalar constant.
+static std::optional<TypedAttr> getScalarConstant(Value val) {
+  // Case 1: Dense splat constant.
+  if (auto splatAttr = getScalarConstantAttrFromDenseSplat(val))
+    return splatAttr;
+
+  // Case 2: fill(scalar_constant) - a linalg.fill with a constant scalar.
+  if (auto fillOp = val.getDefiningOp<linalg::FillOp>()) {
+    Value fillVal = fillOp.getInputs()[0];
+    Attribute constAttr;
+    if (matchPattern(fillVal, m_Constant(&constAttr)))
+      return cast<TypedAttr>(constAttr);
+  }
+
+  return std::nullopt;
+}
+
+/// Fold two consecutive scalar multiplications into one.
+/// Analogous to arith's muli(muli(x, c0), c1) -> muli(x, c0 * c1).
+///
+///   mul(mul(x, c0), c1) -> mul(x, c0 * c1)
+///
+/// Works for both linalg.mul and linalg.elemwise_binary{fun = mul}.
+template <typename MulOpTy>
+struct FoldConsecutiveScalarMulPattern : public OpRewritePattern<MulOpTy> {
+  using OpRewritePattern<MulOpTy>::OpRewritePattern;
+
+  /// Helper to identify const/non-const operands. Returns {nonConst, scalar,
+  /// scalarOperand}.
+  static std::tuple<Value, std::optional<TypedAttr>, Value>
+  splitConstOperands(Value lhs, Value rhs) {
+    if (auto scalar = getScalarConstant(rhs))
+      return {lhs, scalar, rhs};
+    if (auto scalar = getScalarConstant(lhs))
+      return {rhs, scalar, lhs};
+    return {Value(), std::nullopt, Value()};
+  }
+
+  /// Create a constant matching the form of the reference operand (scalar or
+  /// splat tensor).
+  static FailureOr<Value> createMatchingConstant(PatternRewriter &rewriter,
+                                                 Location loc,
+                                                 TypedAttr scalarValue,
+                                                 Value referenceOperand) {
+    if (auto tensorType =
+            dyn_cast<RankedTensorType>(referenceOperand.getType())) {
+      // Reference is a splat tensor: create splat constant.
+      if (scalarValue.getType() != tensorType.getElementType())
+        return failure();
+      auto splatAttr = DenseElementsAttr::get(tensorType, scalarValue);
+      return arith::ConstantOp::create(rewriter, loc, splatAttr).getResult();
+    }
+    // Reference is a raw scalar: create scalar constant.
+    return arith::ConstantOp::create(rewriter, loc, scalarValue).getResult();
+  }
+
+  LogicalResult matchAndRewrite(MulOpTy outerMul,
+                                PatternRewriter &rewriter) const override {
+    if (!outerMul.hasPureTensorSemantics())
+      return failure();
+
+    // For ElementwiseOp, verify the function is actually mul.
+    if constexpr (std::is_same_v<MulOpTy, ElementwiseOp>) {
+      if (!isElementwiseMul(outerMul))
+        return failure();
+    }
+
+    // Split outer mul into const and non-const operands.
+    Value outerNonConst, outerScalarOperand;
+    std::optional<TypedAttr> outerScalar;
+    std::tie(outerNonConst, outerScalar, outerScalarOperand) =
+        splitConstOperands(outerMul.getInputs()[0], outerMul.getInputs()[1]);
+    if (!outerScalar)
+      return failure();
+
+    // The non-constant operand must be another linalg mul.
+    Operation *innerMulOp = outerNonConst.getDefiningOp();
+    if (!isLinalgMul(innerMulOp))
+      return failure();
+    if (!cast<linalg::LinalgOp>(innerMulOp).hasPureTensorSemantics())
+      return failure();
+    if (!innerMulOp->hasOneUse())
+      return failure();
+
+    // Split inner mul into const and non-const operands.
+    Value innerNonConst, innerScalarOperand;
+    std::optional<TypedAttr> innerScalar;
+    std::tie(innerNonConst, innerScalar, innerScalarOperand) =
+        splitConstOperands(innerMulOp->getOperand(0),
+                           innerMulOp->getOperand(1));
+    if (!innerScalar)
+      return failure();
+
+    // Ensure type compatibility: innerNonConst must match the inner mul's
+    // result type. This prevents folding when ElemwiseBinaryOp uses cast
+    // semantics.
+    if (innerNonConst.getType() != outerNonConst.getType())
+      return failure();
+
+    // Fold the two scalar constants: c0 * c1.
+    TypedAttr foldedScalar = mulScalarAttrs(*innerScalar, *outerScalar);
+    if (!foldedScalar)
+      return failure();
+
+    // Create the combined constant, matching the form of the outer scalar
+    // operand.
+    FailureOr<Value> combinedConst = createMatchingConstant(
+        rewriter, outerMul.getLoc(), foldedScalar, outerScalarOperand);
+    if (failed(combinedConst))
+      return failure();
+
+    // Replace: mul(mul(x, c0), c1) -> mul(x, c0*c1).
+    rewriter.modifyOpInPlace(outerMul, [&]() {
+      outerMul.getDpsInputOperand(0)->set(innerNonConst);
+      outerMul.getDpsInputOperand(1)->set(*combinedConst);
+    });
+    rewriter.eraseOp(innerMulOp);
+    return success();
+  }
+};
+
+void ElementwiseOp::getCanonicalizationPatterns(RewritePatternSet &results,
+                                                MLIRContext *context) {
+  results.add<FoldConsecutiveScalarMulPattern<linalg::ElementwiseOp>>(context);
+}
+
 //===----------------------------------------------------------------------===//
 // PackOp/UnPackOp Common
 //===----------------------------------------------------------------------===//
