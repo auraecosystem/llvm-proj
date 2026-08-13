@@ -6,3 +6,5 @@
 extern void __register_frame(const void *fde);   // NOLINT
 extern void __deregister_frame(const void *fde); // NOLINT
 extern void __unw_add_dynamic_fde();             // NOLINT
+extern void __unw_add_dynamic_eh_frame_section(const void *fde);    // NOLINT
+extern void __unw_remove_dynamic_eh_frame_section(const void *fde); // NOLINT

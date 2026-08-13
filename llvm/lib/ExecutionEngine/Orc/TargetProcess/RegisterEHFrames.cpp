@@ -22,6 +22,12 @@ using namespace llvm::orc::shared;
 namespace llvm {
 namespace orc {
 
+#if defined(HAVE_UNW_ADD_DYNAMIC_EH_FRAME_SECTION) &&                          \
+    defined(HAVE_UNW_REMOVE_DYNAMIC_EH_FRAME_SECTION)
+extern "C" void __unw_add_dynamic_eh_frame_section(const void *);
+extern "C" void __unw_remove_dynamic_eh_frame_section(const void *);
+#endif
+
 #if defined(HAVE_REGISTER_FRAME) && defined(HAVE_DEREGISTER_FRAME) &&          \
     !defined(__SEH__) && !defined(__USING_SJLJ_EXCEPTIONS__)
 
@@ -122,6 +128,11 @@ Error walkLibunwindEHFrameSection(const char *const SectionStart,
 
 Error registerEHFrameSection(const void *EHFrameSectionAddr,
                              size_t EHFrameSectionSize) {
+#if defined(HAVE_UNW_ADD_DYNAMIC_EH_FRAME_SECTION) &&                          \
+    defined(HAVE_UNW_REMOVE_DYNAMIC_EH_FRAME_SECTION)
+  __unw_add_dynamic_eh_frame_section(EHFrameSectionAddr);
+  return Error::success();
+#endif
   /* libgcc and libunwind __register_frame behave differently. We use the
    * presence of __unw_add_dynamic_fde to detect libunwind. */
 #if defined(HAVE_UNW_ADD_DYNAMIC_FDE) || defined(__APPLE__)
@@ -141,6 +152,11 @@ Error registerEHFrameSection(const void *EHFrameSectionAddr,
 
 Error deregisterEHFrameSection(const void *EHFrameSectionAddr,
                                size_t EHFrameSectionSize) {
+#if defined(HAVE_UNW_ADD_DYNAMIC_EH_FRAME_SECTION) &&                          \
+    defined(HAVE_UNW_REMOVE_DYNAMIC_EH_FRAME_SECTION)
+  __unw_remove_dynamic_eh_frame_section(EHFrameSectionAddr);
+  return Error::success();
+#endif
 #if defined(HAVE_UNW_ADD_DYNAMIC_FDE) || defined(__APPLE__)
   return walkLibunwindEHFrameSection(
       static_cast<const char *>(EHFrameSectionAddr), EHFrameSectionSize,

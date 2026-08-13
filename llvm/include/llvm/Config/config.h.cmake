@@ -62,6 +62,14 @@
 /* Define if __unw_add_dynamic_fde() is available on this platform. */
 #cmakedefine HAVE_UNW_ADD_DYNAMIC_FDE ${HAVE_UNW_ADD_DYNAMIC_FDE}
 
+/* Define if __unw_add_dynamic_eh_frame_section() is available on this
+   platform. */
+#cmakedefine HAVE_UNW_ADD_DYNAMIC_EH_FRAME_SECTION ${HAVE_UNW_ADD_DYNAMIC_EH_FRAME_SECTION}
+
+/* Define if __unw_remove_dynamic_eh_frame_section() is available on this
+   platform. */
+#cmakedefine HAVE_UNW_REMOVE_DYNAMIC_EH_FRAME_SECTION ${HAVE_UNW_REMOVE_DYNAMIC_EH_FRAME_SECTION}
+
 /* Define if libffi is available on this platform. */
 #cmakedefine HAVE_FFI_CALL ${HAVE_FFI_CALL}
 
