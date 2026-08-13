@@ -124,10 +124,7 @@ define i1 @urem_sub_nonzero_domcondition(i64 %x, i64 %y) {
 ; CHECK-NEXT:    [[COND:%.*]] = icmp uge i64 [[X:%.*]], [[Y:%.*]]
 ; CHECK-NEXT:    br i1 [[COND]], label [[KNOWN:%.*]], label [[EXIT:%.*]]
 ; CHECK:       known:
-; CHECK-NEXT:    [[REM:%.*]] = urem i64 [[X]], [[Y]]
-; CHECK-NEXT:    [[SUB:%.*]] = sub i64 [[X]], [[REM]]
-; CHECK-NEXT:    [[CMP:%.*]] = icmp uge i64 [[SUB]], 1
-; CHECK-NEXT:    ret i1 [[CMP]]
+; CHECK-NEXT:    ret i1 true
 ; CHECK:       exit:
 ; CHECK-NEXT:    ret i1 false
 ;
@@ -155,8 +152,7 @@ define i64 @urem_sub_umax_domcondition(i64 %x, i64 %y) {
 ; CHECK:       body:
 ; CHECK-NEXT:    [[REM:%.*]] = urem i64 [[X]], [[Y]]
 ; CHECK-NEXT:    [[SUB:%.*]] = sub i64 [[X]], [[REM]]
-; CHECK-NEXT:    [[MAX:%.*]] = call i64 @llvm.umax.i64(i64 [[SUB]], i64 1)
-; CHECK-NEXT:    ret i64 [[MAX]]
+; CHECK-NEXT:    ret i64 [[SUB]]
 ; CHECK:       exit:
 ; CHECK-NEXT:    ret i64 0
 ;
