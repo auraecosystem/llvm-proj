@@ -118,6 +118,43 @@ cond.end:
   ret i32 %cond
 }
 
+define i1 @urem_sub_nonzero_domcondition(i64 %x, i64 %y) {
+; CHECK-LABEL: @urem_sub_nonzero_domcondition(
+; CHECK-NEXT:  entry:
+; CHECK-NEXT:    [[COND:%.*]] = icmp uge i64 [[X:%.*]], [[Y:%.*]]
+; CHECK-NEXT:    br i1 [[COND]], label [[KNOWN:%.*]], label [[EXIT:%.*]]
+; CHECK:       known:
+; CHECK-NEXT:    ret i1 true
+; CHECK:       exit:
+; CHECK-NEXT:    ret i1 false
+;
+entry:
+  %cond = icmp uge i64 %x, %y
+  br i1 %cond, label %known, label %exit
+
+known:
+  %rem = urem i64 %x, %y
+  %sub = sub i64 %x, %rem
+  %cmp = icmp uge i64 %sub, 1
+  ret i1 %cmp
+
+exit:
+  ret i1 false
+}
+
+define i1 @urem_sub_nonzero_no_context(i64 %x, i64 %y) {
+; CHECK-LABEL: @urem_sub_nonzero_no_context(
+; CHECK-NEXT:    [[REM:%.*]] = urem i64 [[X:%.*]], [[Y:%.*]]
+; CHECK-NEXT:    [[SUB:%.*]] = sub i64 [[X]], [[REM]]
+; CHECK-NEXT:    [[CMP:%.*]] = icmp uge i64 [[SUB]], 1
+; CHECK-NEXT:    ret i1 [[CMP]]
+;
+  %rem = urem i64 %x, %y
+  %sub = sub i64 %x, %rem
+  %cmp = icmp uge i64 %sub, 1
+  ret i1 %cmp
+}
+
 define i32 @srem_domcondition(i32 %x, i32 %y) {
 ; CHECK-LABEL: @srem_domcondition(
 ; CHECK-NEXT:  entry:
