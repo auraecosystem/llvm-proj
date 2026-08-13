@@ -177,6 +177,10 @@ bool Type::canLosslesslyBitCastTo(Type *Ty) const {
   return false;
 }
 
+bool Type::canCastToPtrOrVectorPtr() const {
+  return isIntOrIntVectorTy() || isByteOrByteVectorTy();
+}
+
 bool Type::isEmptyTy() const {
   if (auto *ATy = dyn_cast<ArrayType>(this)) {
     unsigned NumElements = ATy->getNumElements();
