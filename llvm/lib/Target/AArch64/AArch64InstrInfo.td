@@ -9419,7 +9419,7 @@ def fixedpoint_recip_vec_xform : SDNodeXForm<timm, [{
   return V;
 }]>;
 def gi_fixedpoint_recip_vec_xform
-    : GICustomOperandRenderer<"renderFixedPointRecipXFormVec">,
+    : GICustomOperandRenderer<"renderFixedPointRecipXForm">,
       GISDNodeXFormEquiv<fixedpoint_recip_vec_xform>;
 
 def fixedpoint_recip_v2f64 : fixedpoint_recip_vec_f64<v2f64>;

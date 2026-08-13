@@ -492,11 +492,10 @@ private:
   void renderFixedPointScalarXForm(MachineInstrBuilder &MIB,
                                    const MachineInstr &MI, int OpIdx) const;
   unsigned getFixedPointWidthFromOperand(const MachineOperand &Root) const;
-  void renderFixedPointXForm(MachineInstrBuilder &MIB,
-                                const MachineInstr &MI, int OpIdx = -1) const;
-  void renderFixedPointRecipXFormVec(MachineInstrBuilder &MIB,
-                                     const MachineInstr &MI,
-                                     int OpIdx = -1) const;
+  void renderFixedPointXForm(MachineInstrBuilder &MIB, const MachineInstr &MI,
+                             int OpIdx = -1) const;
+  void renderFixedPointRecipXForm(MachineInstrBuilder &MIB,
+                                  const MachineInstr &MI, int OpIdx = -1) const;
   void renderFixedPointImm(MachineInstrBuilder &MIB, const MachineOperand &Root,
                            unsigned Width, bool isReciprocal) const;
   void renderTruncImm(MachineInstrBuilder &MIB, const MachineInstr &MI,
@@ -8014,15 +8013,16 @@ void AArch64InstructionSelector::renderFixedPointImm(MachineInstrBuilder &MIB,
   (Renderer->front())(MIB);
 }
 
-void AArch64InstructionSelector::renderFixedPointXForm(
-    MachineInstrBuilder &MIB, const MachineInstr &MI, int OpIdx) const {
+void AArch64InstructionSelector::renderFixedPointXForm(MachineInstrBuilder &MIB,
+                                                       const MachineInstr &MI,
+                                                       int OpIdx) const {
   const MachineOperand &Root = MI.getOperand(OpIdx);
   unsigned Width = getFixedPointWidthFromOperand(Root);
 
   renderFixedPointImm(MIB, Root, Width, /*isReciprocal*/ false);
 }
 
-void AArch64InstructionSelector::renderFixedPointRecipXFormVec(
+void AArch64InstructionSelector::renderFixedPointRecipXForm(
     MachineInstrBuilder &MIB, const MachineInstr &MI, int OpIdx) const {
   const MachineOperand &Root = MI.getOperand(OpIdx);
   unsigned Width = getFixedPointWidthFromOperand(Root);
