@@ -15,6 +15,7 @@
 #include "bolt/Passes/BranchLivenessUtils.h"
 #include "bolt/Passes/RegAnalysis.h"
 #include "bolt/Utils/CommandLineOpts.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -31,12 +32,21 @@ extern cl::opt<bool> HotFunctionsAtEnd;
 static cl::opt<bool> GroupStubs("group-stubs",
                                 cl::desc("share stubs across functions"),
                                 cl::init(true), cl::cat(BoltOptCategory));
+
+static cl::opt<bool>
+    ExperimentalRelaxation("relax-exp",
+                           cl::desc("run experimental relaxation pass"),
+                           cl::init(false), cl::cat(BoltOptCategory));
 }
 
 namespace llvm {
 namespace bolt {
 
 constexpr unsigned ColdFragAlign = 16;
+/// Maximum size of combined code in a relaxation cluster. It is less than the
+/// 128MiB AArch64 branch range so the cluster plus its thunks should fit in
+/// range.
+constexpr uint64_t MaxClusterSize = 112 * 1024 * 1024;
 
 static void relaxStubToShortJmp(BinaryBasicBlock &StubBB, const MCSymbol *Tgt) {
   const BinaryContext &BC = StubBB.getFunction()->getBinaryContext();
@@ -1014,9 +1024,316 @@ bool LongJmpPass::relaxLocalBranches(BinaryFunction &BF,
   return true;
 }
 
+static uint64_t estimateFragmentSize(const BinaryFunction &BF,
+                                     const FunctionFragment &FF) {
+  uint64_t Size = 0;
+  for (const BinaryBasicBlock *BB : FF)
+    Size += BB->estimateSize();
+  // Constant islands are emitted at the end of each emitted fragment.
+  // Split functions duplicate the island in the split fragment.
+  if (BF.hasIslandsInfo()) {
+    Size += BF.estimateConstantIslandSize();
+    if (BF.getConstantIslandAlignment() > BF.getMinAlignment())
+      Size += BF.getConstantIslandAlignment() - BF.getMinAlignment();
+  }
+  Size += FF.isSplitFragment() ? BF.getMaxColdAlignmentBytes()
+                               : BF.getMaxAlignmentBytes();
+  return Size;
+}
+
+void LongJmpPass::relaxUnconditionalBranches(
+    BinaryContext &BC, BinaryFunctionListType &OutputFunctions) {
+  struct FragmentCluster {
+    size_t Index;
+    SmallString<32> SectionName;
+    uint64_t Size{0};
+
+    /// The indices of the first and last functions contributing fragments to
+    /// this cluster. Used as insertion points for adding thunks to the output
+    /// function list.
+    size_t FirstFunctionIndex = -1;
+    size_t LastFunctionIndex = -1;
+
+    BinaryFunctionListType ForwardThunkList;
+    BinaryFunctionListType BackwardThunkList;
+
+    /// <Destination BB> -> <Thunk Function>.
+    DenseMap<const BinaryBasicBlock *, BinaryFunction *> ForwardThunks;
+    DenseMap<const BinaryBasicBlock *, BinaryFunction *> BackwardThunks;
+  };
+
+  struct OutputFragment {
+    const FunctionFragment *FF;
+    size_t FunctionIndex;
+    SmallString<32> SectionName;
+  };
+
+  SmallVector<FragmentCluster> FragmentClusters;
+  DenseMap<const BinaryBasicBlock *, size_t> BBToFragmentCluster;
+  DenseMap<const BinaryBasicBlock *, uint64_t> BBToClusterOffset;
+
+  struct CrossClusterBranch {
+    MCInst *Inst;
+    BinaryBasicBlock *SourceBB;
+    BinaryBasicBlock *TargetBB;
+    size_t SourceCluster;
+    size_t TargetCluster;
+  };
+
+  SmallVector<CrossClusterBranch> CrossClusterBranches;
+
+  SmallVector<OutputFragment> OrderedFragments;
+  for (size_t BFIndex = 0, NumFuncs = OutputFunctions.size();
+       BFIndex < NumFuncs; ++BFIndex) {
+    BinaryFunction *BF = OutputFunctions[BFIndex];
+    if (!BC.shouldEmit(*BF) || BF->isPatch())
+      continue;
+
+    for (const FunctionFragment &FF : BF->getLayout().fragments()) {
+      if (FF.empty() && !BF->hasConstantIsland())
+        continue;
+
+      OrderedFragments.push_back(
+          {&FF, BFIndex, BF->getCodeSectionName(FF.getFragmentNum())});
+    }
+  }
+
+  // Model final output layout by grouping function fragments in output section
+  // order. Within each section, fragments remain in OutputFunctions order.
+  llvm::stable_sort(
+      OrderedFragments, [&](const OutputFragment &A, const OutputFragment &B) {
+        return BC.compareSectionNames(A.SectionName, B.SectionName);
+      });
+
+  auto addFragmentToCluster = [&](const OutputFragment &Fragment) {
+    BinaryFunction &BF = *OutputFunctions[Fragment.FunctionIndex];
+    const uint64_t FFSize = estimateFragmentSize(BF, *Fragment.FF);
+
+    if (FragmentClusters.empty() ||
+        FragmentClusters.back().SectionName != Fragment.SectionName ||
+        FragmentClusters.back().Size + FFSize > MaxClusterSize) {
+      FragmentClusters.emplace_back();
+      FragmentCluster &Cluster = FragmentClusters.back();
+      Cluster.Index = FragmentClusters.size() - 1;
+      Cluster.SectionName = Fragment.SectionName;
+    }
+
+    FragmentCluster &Cluster = FragmentClusters.back();
+    if (Cluster.FirstFunctionIndex == size_t(-1))
+      Cluster.FirstFunctionIndex = Fragment.FunctionIndex;
+    Cluster.LastFunctionIndex = Fragment.FunctionIndex;
+
+    uint64_t BBOffset = Cluster.Size;
+    for (const BinaryBasicBlock *BB : *Fragment.FF) {
+      BBToFragmentCluster[BB] = Cluster.Index;
+      BBToClusterOffset[BB] = BBOffset;
+      BBOffset += BB->estimateSize();
+    }
+
+    Cluster.Size += FFSize;
+  };
+
+  for (const OutputFragment &Fragment : OrderedFragments)
+    addFragmentToCluster(Fragment);
+
+  BC.outs() << "BOLT-INFO: built " << FragmentClusters.size()
+            << " function fragment clusters\n";
+
+  auto collectCrossClusterBranches = [&]() {
+    for (BinaryFunction *BF : OutputFunctions) {
+      if (!BC.shouldEmit(*BF) || BF->isPatch() || !BF->isSimple())
+        continue;
+
+      for (BinaryBasicBlock &BB : *BF) {
+        for (MCInst &Inst : BB) {
+          if (!BC.MIB->isUnconditionalBranch(Inst))
+            continue;
+
+          // relaxLocalBranches() should have expanded shorter local CFG
+          // branches to local trampolines, leaving only full-range branches
+          // for cluster-level handling here.
+          assert(BC.MIB->getPCRelEncodingSize(Inst) == LongestJumpBits &&
+                 "short local branches should already be relaxed");
+
+          const MCSymbol *TargetSymbol = BC.MIB->getTargetSymbol(Inst);
+          assert(TargetSymbol && "direct branch expected to have a target");
+          BinaryBasicBlock *TargetBB = BB.getSuccessor(TargetSymbol);
+          if (!TargetBB)
+            continue;
+
+          const size_t SourceCluster = BBToFragmentCluster[&BB];
+          const size_t TargetCluster = BBToFragmentCluster[TargetBB];
+          if (SourceCluster == TargetCluster)
+            continue;
+
+          const uint64_t SourceOffset = BBToClusterOffset[&BB];
+          const uint64_t TargetOffset = BBToClusterOffset[TargetBB];
+
+          // Adjacent clusters can sometimes be reached directly.
+          // Only collect branches that need a thunk chain.
+          if (SourceCluster + 1 == TargetCluster) {
+            const uint64_t EstimatedDistance =
+                FragmentClusters[SourceCluster].Size - SourceOffset +
+                TargetOffset;
+            if (EstimatedDistance < LongestJumpSpan)
+              continue;
+          }
+          if (TargetCluster + 1 == SourceCluster) {
+            const uint64_t EstimatedDistance =
+                SourceOffset + FragmentClusters[TargetCluster].Size -
+                TargetOffset;
+            if (EstimatedDistance < LongestJumpSpan)
+              continue;
+          }
+
+          CrossClusterBranches.push_back(
+              {&Inst, &BB, TargetBB, SourceCluster, TargetCluster});
+        }
+      }
+    }
+  };
+
+  collectCrossClusterBranches();
+
+  // Create a direct branch thunk.
+  size_t NumBranchThunks = 0;
+  auto createBranchThunk = [&](const MCSymbol *TargetSymbol,
+                               const bool IsForward) {
+    std::string ThunkName = IsForward ? "__AArch64BranchForwardThunk_"
+                                      : "__AArch64BranchBackwardThunk_";
+    ThunkName += std::to_string(NumBranchThunks++);
+
+    BinaryFunction *ThunkBF = BC.createThunkBinaryFunction(ThunkName);
+    MCInst Inst;
+    BC.MIB->createUncondBranch(Inst, TargetSymbol, BC.Ctx.get());
+    ThunkBF->addBasicBlock()->addInstruction(Inst);
+
+    return ThunkBF;
+  };
+
+  auto getOrCreateBranchThunk = [&](FragmentCluster &Cluster,
+                                    const BinaryBasicBlock *TargetBB,
+                                    const MCSymbol *NextTarget,
+                                    const bool IsForward) {
+    auto &Thunks = IsForward ? Cluster.ForwardThunks : Cluster.BackwardThunks;
+    auto It = Thunks.find(TargetBB);
+    if (It != Thunks.end())
+      return It->second;
+
+    BinaryFunction *Thunk = createBranchThunk(NextTarget, IsForward);
+    Thunk->setCodeSectionName(Cluster.SectionName);
+    auto &ThunkList =
+        IsForward ? Cluster.ForwardThunkList : Cluster.BackwardThunkList;
+    ThunkList.push_back(Thunk);
+    Thunks[TargetBB] = Thunk;
+    return Thunk;
+  };
+
+  auto getOrCreateBranchThunkChain =
+      [&](const CrossClusterBranch &Branch) -> const MCSymbol * {
+    const BinaryBasicBlock &SourceBB = *Branch.SourceBB;
+    const BinaryBasicBlock &TargetBB = *Branch.TargetBB;
+    const size_t SourceCluster = Branch.SourceCluster;
+    const size_t TargetCluster = Branch.TargetCluster;
+    BinaryFunction *FirstThunk = nullptr;
+    const MCSymbol *NextTarget = TargetBB.getLabel();
+    const uint64_t SourceOffset = BBToClusterOffset[&SourceBB];
+
+    if (SourceCluster < TargetCluster) {
+      size_t FirstCluster = SourceCluster;
+      if (SourceCluster + 1 < TargetCluster) {
+        // If the source branch can already reach the thunk in the next
+        // cluster, do not create an extra thunk in the source cluster.
+        const uint64_t EstimatedDistance =
+            FragmentClusters[SourceCluster].Size - SourceOffset +
+            FragmentClusters[SourceCluster + 1].Size;
+        if (EstimatedDistance < LongestJumpSpan)
+          FirstCluster = SourceCluster + 1;
+      }
+
+      for (size_t Cluster = TargetCluster; Cluster > FirstCluster;) {
+        --Cluster;
+        FirstThunk =
+            getOrCreateBranchThunk(FragmentClusters[Cluster], &TargetBB,
+                                   NextTarget, /*IsForward=*/true);
+        NextTarget = FirstThunk->getSymbol();
+      }
+    } else {
+      size_t LastCluster = SourceCluster;
+      if (TargetCluster + 1 < SourceCluster) {
+        // Backward thunks are inserted before their cluster, so a source near
+        // the start of its cluster can often reach the previous cluster thunk.
+        const uint64_t EstimatedDistance =
+            SourceOffset + FragmentClusters[SourceCluster - 1].Size;
+        if (EstimatedDistance < LongestJumpSpan)
+          LastCluster = SourceCluster - 1;
+      }
+
+      for (size_t Cluster = TargetCluster + 1; Cluster <= LastCluster;
+           ++Cluster) {
+        FirstThunk =
+            getOrCreateBranchThunk(FragmentClusters[Cluster], &TargetBB,
+                                   NextTarget, /*IsForward=*/false);
+        NextTarget = FirstThunk->getSymbol();
+      }
+    }
+
+    assert(FirstThunk && "expected branch thunk chain");
+    return FirstThunk->getSymbol();
+  };
+
+  for (const CrossClusterBranch &Branch : CrossClusterBranches) {
+    const MCSymbol *Target = getOrCreateBranchThunkChain(Branch);
+    BC.MIB->replaceBranchTarget(*Branch.Inst, Target, BC.Ctx.get());
+  }
+
+  if (!CrossClusterBranches.empty())
+    BC.outs() << "BOLT-INFO: relaxed " << CrossClusterBranches.size()
+              << " cross-cluster branches\n";
+
+  if (NumBranchThunks)
+    BC.outs() << "BOLT-INFO: " << NumBranchThunks << " branch thunks created\n";
+
+  struct BranchThunkInsertion {
+    size_t Position;
+    bool InsertAfter;
+    BinaryFunctionListType *BranchThunkList;
+  };
+
+  SmallVector<BranchThunkInsertion> BranchThunkInsertions;
+  for (FragmentCluster &Cluster : FragmentClusters) {
+    if (!Cluster.BackwardThunkList.empty())
+      BranchThunkInsertions.push_back({Cluster.FirstFunctionIndex,
+                                       /*InsertAfter=*/false,
+                                       &Cluster.BackwardThunkList});
+
+    if (!Cluster.ForwardThunkList.empty())
+      BranchThunkInsertions.push_back({Cluster.LastFunctionIndex + 1,
+                                       /*InsertAfter=*/true,
+                                       &Cluster.ForwardThunkList});
+  }
+
+  // Apply insertions from high to low indices so earlier insertions do not
+  // invalidate later positions. At a shared boundary, insert backward thunks
+  // first: repeated insertion at the same index places the later insertion
+  // first in the final list, yielding forward thunks before backward thunks.
+  llvm::sort(BranchThunkInsertions,
+             [](const BranchThunkInsertion &A, const BranchThunkInsertion &B) {
+               if (A.Position != B.Position)
+                 return A.Position > B.Position;
+               return !A.InsertAfter && B.InsertAfter;
+             });
+
+  for (BranchThunkInsertion &Insertion : BranchThunkInsertions) {
+    OutputFunctions.insert(
+        std::next(OutputFunctions.begin(), Insertion.Position),
+        Insertion.BranchThunkList->begin(), Insertion.BranchThunkList->end());
+  }
+}
+
 Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
 
-  assert((opts::CompactCodeModel ||
+  assert((opts::CompactCodeModel || opts::ExperimentalRelaxation ||
           opts::SplitStrategy != opts::SplitFunctionsStrategy::CDSplit) &&
          "LongJmp cannot work with functions split in more than two fragments");
 
@@ -1039,7 +1356,7 @@ Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
     return It == BranchLiveness.end() ? nullptr : &It->second;
   };
 
-  if (opts::CompactCodeModel) {
+  if (opts::CompactCodeModel || opts::ExperimentalRelaxation) {
     BC.outs()
         << "BOLT-INFO: relaxing branches for compact code model (<128MB)\n";
 
@@ -1061,6 +1378,13 @@ Error LongJmpPass::runOnFunctions(BinaryContext &BC) {
     // The error has already been reported by relaxLocalBranches().
     if (HasFatal)
       return createFatalBOLTError("branch relaxation failure");
+
+    if (opts::ExperimentalRelaxation) {
+      BC.outs() << "BOLT-INFO: starting experimental relaxation pass\n";
+      BinaryFunctionListType OutputFunctions = BC.getOutputBinaryFunctions();
+      relaxUnconditionalBranches(BC, OutputFunctions);
+      BC.updateOutputBinaryFunctions(std::move(OutputFunctions));
+    }
 
     return Error::success();
   }
