@@ -59,6 +59,8 @@ static constexpr LangASMap SPIRDefIsGenMap = {
     {LangAS::sycl_global_device, 5},
     {LangAS::sycl_global_host, 6},
     {LangAS::sycl_local, 3},
+    {LangAS::sycl_generic, 4},
+    {LangAS::sycl_constant, 2},
     {LangAS::hlsl_groupshared, 3},
     {LangAS::hlsl_private, 10},
     {LangAS::hlsl_device, 11},
@@ -372,8 +374,10 @@ public:
            "Invalid architecture for 32-bit SPIR-V.");
     assert((getTriple().getOS() == llvm::Triple::UnknownOS ||
             getTriple().getOS() == llvm::Triple::ChipStar ||
-            getTriple().getOS() == llvm::Triple::Vulkan) &&
-           "32-bit SPIR-V target must use unknown, chipstar, or vulkan OS");
+            getTriple().getOS() == llvm::Triple::Vulkan ||
+            getTriple().getOS() == llvm::Triple::OpenCL) &&
+           "32-bit SPIR-V target must use unknown, chipstar, vulkan, or "
+           "opencl OS");
     assert(getTriple().getEnvironment() == llvm::Triple::UnknownEnvironment &&
            "32-bit SPIR-V target must use unknown environment type");
     // FIXME: Assert that a present host target's pointer types match the ones
@@ -403,8 +407,10 @@ public:
            "Invalid architecture for 64-bit SPIR-V.");
     assert((getTriple().getOS() == llvm::Triple::UnknownOS ||
             getTriple().getOS() == llvm::Triple::ChipStar ||
-            getTriple().getOS() == llvm::Triple::Vulkan) &&
-           "64-bit SPIR-V target must use unknown, chipstar, or vulkan OS");
+            getTriple().getOS() == llvm::Triple::Vulkan ||
+            getTriple().getOS() == llvm::Triple::OpenCL) &&
+           "64-bit SPIR-V target must use unknown, chipstar, vulkan, or "
+           "opencl OS");
     assert(getTriple().getEnvironment() == llvm::Triple::UnknownEnvironment &&
            "64-bit SPIR-V target must use unknown environment type");
     // FIXME: Assert that a present host target's pointer types match the ones
