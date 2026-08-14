@@ -5011,10 +5011,15 @@ SDValue SITargetLowering::lowerFP_EXTEND(SDValue Op, SelectionDAG &DAG) const {
       DAG.getNode(ISD::BITCAST, SL, SrcVT.changeTypeToInteger(), Src);
 
   EVT DstVT = Op.getValueType();
-  if (IsStrict)
-    llvm_unreachable("Need STRICT_BF16_TO_FP");
+  SDValue Result = DAG.getNode(ISD::BF16_TO_FP, SL, DstVT, BitCast);
+  if (!IsStrict)
+    return Result;
 
-  return DAG.getNode(ISD::BF16_TO_FP, SL, DstVT, BitCast);
+  // Route through a strict add of -0.0, exact for every input including
+  // sign of zero, so a real FP instruction quiets/traps on a signaling NaN.
+  SDValue NegZero = DAG.getConstantFP(-0.0, SL, DstVT);
+  return DAG.getNode(ISD::STRICT_FADD, SL, DAG.getVTList(DstVT, MVT::Other),
+                     {Op.getOperand(0), Result, NegZero});
 }
 
 SDValue SITargetLowering::lowerGET_FPENV(SDValue Op, SelectionDAG &DAG) const {
