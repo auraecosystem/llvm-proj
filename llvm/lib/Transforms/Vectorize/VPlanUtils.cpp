@@ -1120,20 +1120,27 @@ VPIRValue *vputils::tryToFoldLiveIns(VPSingleDefRecipe &R,
     case Instruction::ExtractElement:
       assert(!Ops[0]->getType()->isVectorTy() && "Live-ins should be scalar");
       return Ops[0];
-    case VPInstruction::ActiveLaneMask: {
-      uint64_t Multiplier = cast<ConstantInt>(Ops[2])->getZExtValue();
+    case VPInstruction::ActiveLaneMask:
+    case VPInstruction::WideActiveLaneMask: {
+      uint64_t Multiplier = 1;
+      if (Opcode == VPInstruction::WideActiveLaneMask) {
+        Multiplier = cast<ConstantInt>(Ops[2])->getZExtValue();
+        Ops.pop_back();
+      }
       Type *I1Ty = IntegerType::getInt1Ty(Plan.getContext());
       if (Plan.hasScalableVF())
-        // We do not produce foldable scalable ALMs at the moment.
+        // We never produce scalable ALMs foldable to false at the moment.
+        // TODO: We do produce scalable ALMs foldable to true, but we would need
+        // access to the vscale range to fold it.
         return nullptr;
 
       // We do not produce ALMs foldable to false at the moment.
       unsigned MaxVF = Multiplier * max_element(Plan.vectorFactors(),
                                                 ElementCount::isKnownLT)
                                         ->getFixedValue();
-      if (auto *C = dyn_cast_if_present<Constant>(Folder.FoldIntrinsic(
-              Intrinsic::get_active_lane_mask, drop_end(Ops),
-              FixedVectorType::get(I1Ty, MaxVF))))
+      if (auto *C = dyn_cast_if_present<Constant>(
+              Folder.FoldIntrinsic(Intrinsic::get_active_lane_mask, Ops,
+                                   FixedVectorType::get(I1Ty, MaxVF))))
         if (C->isOneValue())
           return ConstantInt::getTrue(I1Ty);
     }
