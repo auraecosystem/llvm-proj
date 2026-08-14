@@ -1454,8 +1454,8 @@ static void getDeclareTargetInfo(
     cp.processIndirect(clauseOps);
 
     // The `indirect` clause applies to the functions named by the directive
-    // (it requires an `enter` clause). Propagate the directive-level value to
-    // each captured symbol so it reaches the declare target attribute.
+    // (it requires an `enter` or `to` clause). Propagate the directive-level
+    // value to each captured symbol so it reaches the declare target attribute.
     for (DeclareTargetCaptureInfo &sym : symbolAndClause)
       sym.indirect = clauseOps.indirect;
   }

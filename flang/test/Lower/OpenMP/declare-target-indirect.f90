@@ -22,6 +22,21 @@ contains
     i = 'a'
     return
   end function
+
+  ! The argument may have any logical kind, not just the default one.
+  ! CHECK: func.func @_QMfunctionsPfunc2({{.*}}indirect = false>}
+  function func2() result(i)
+    !$omp declare target enter(func2) indirect(.false._1)
+    character(1) :: i
+    i = 'b'
+  end function
+
+  ! CHECK: func.func @_QMfunctionsPfunc3({{.*}}indirect = false>}
+  function func3() result(i)
+    !$omp declare target enter(func3) indirect(.false._8)
+    character(1) :: i
+    i = 'c'
+  end function
 end module
 
 program main
@@ -32,6 +47,11 @@ program main
 
   ! CHECK-LABEL: func.func @_QQmain()
   ! CHECK: omp.target
+  ! The procedure pointer is resolved to a callable address that is then used
+  ! as the callee of an indirect fir.call.
+  ! CHECK: %[[PROC:.*]] = fir.load %{{.*}} : !fir.ref<!fir.boxproc<{{.*}}>>
+  ! CHECK: %[[CALLEE:.*]] = fir.box_addr %[[PROC]] : (!fir.boxproc<{{.*}}>) -> {{.*}}
+  ! CHECK: fir.call %[[CALLEE]](
   !$omp target map(from: val1)
   val1 = ptr1()
   !$omp end target
