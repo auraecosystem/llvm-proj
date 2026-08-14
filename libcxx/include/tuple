@@ -1187,24 +1187,24 @@ operator!=(const tuple<_Tp...>& __x, const tuple<_Up...>& __y) {
   return !(__x == __y);
 }
 
-template <size_t _Ip>
+template <size_t _Ip, size_t _Jp>
 struct __tuple_less {
-  template <class _Tp, class _Up>
-  _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX14 bool operator()(const _Tp& __x, const _Up& __y) {
-    const size_t __idx = tuple_size<_Tp>::value - _Ip;
-    if (std::get<__idx>(__x) < std::get<__idx>(__y))
-      return true;
-    if (std::get<__idx>(__y) < std::get<__idx>(__x))
+  template <class _Tuple1, class _Tuple2>
+  _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX14 bool operator()(const _Tuple1& __x, const _Tuple2& __y) const {
+    if constexpr ((_Jp - _Ip) >= 2) {
+      const __tuple_less<_Ip, _Ip + ((_Jp - _Ip) >> 1)> __left;
+      if (__left(__x, __y)) {
+        return true;
+      }
+      if (__left(__y, __x)) {
+        return false;
+      }
+      return __tuple_less<_Ip + ((_Jp - _Ip) >> 1), _Jp>()(__x, __y);
+    } else if constexpr ((_Jp - _Ip) == 1) {
+      return std::get<_Ip>(__x) < std::get<_Ip>(__y);
+    } else {
       return false;
-    return __tuple_less<_Ip - 1>()(__x, __y);
-  }
-};
-
-template <>
-struct __tuple_less<0> {
-  template <class _Tp, class _Up>
-  _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX14 bool operator()(const _Tp&, const _Up&) {
-    return false;
+    }
   }
 };
 
@@ -1212,7 +1212,7 @@ template <class... _Tp, class... _Up>
 inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX14 bool
 operator<(const tuple<_Tp...>& __x, const tuple<_Up...>& __y) {
   static_assert(sizeof...(_Tp) == sizeof...(_Up), "Can't compare tuples of different sizes");
-  return __tuple_less<sizeof...(_Tp)>()(__x, __y);
+  return __tuple_less<0, sizeof...(_Tp)>()(__x, __y);
 }
 
 template <class... _Tp, class... _Up>
