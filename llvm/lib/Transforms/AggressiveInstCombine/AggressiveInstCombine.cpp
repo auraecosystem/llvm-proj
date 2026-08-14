@@ -19,6 +19,7 @@
 #include "llvm/Analysis/AssumptionCache.h"
 #include "llvm/Analysis/BasicAliasAnalysis.h"
 #include "llvm/Analysis/ConstantFolding.h"
+#include "llvm/Analysis/DomConditionCache.h"
 #include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/GlobalsModRef.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
@@ -29,6 +30,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instruction.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ProfDataUtils.h"
@@ -57,6 +59,7 @@ STATISTIC(NumSelectCTTZFolded,
           "Number of select-based split cttz patterns folded");
 STATISTIC(NumSelectCTLZFolded,
           "Number of select-based split ctlz patterns folded");
+STATISTIC(NumMemSetsGuarded, "Number of memsets guarded for a zero length");
 
 static cl::opt<unsigned> MaxInstrsToScan(
     "aggressive-instcombine-max-scan-instrs", cl::init(64), cl::Hidden,
@@ -2463,6 +2466,64 @@ static bool foldMulHigh(Instruction &I) {
   return false;
 }
 
+/// Guard a memset whose nonconstant length is known to be either zero or one.
+/// The following InstCombine pass can scalarize the length-one memset to a byte
+/// store, including when the fill value is nonconstant.
+static bool foldMemSetWithSingleByteLength(Function &F, TargetLibraryInfo &TLI,
+                                           AssumptionCache &AC,
+                                           DominatorTree &DT) {
+  SmallVector<MemSetInst *, 4> MemSets;
+  for (BasicBlock &BB : F) {
+    if (!DT.isReachableFromEntry(&BB))
+      continue;
+
+    for (Instruction &I : BB)
+      if (auto *MI = dyn_cast<MemSetInst>(&I);
+          MI && !isa<ConstantInt>(MI->getLength()))
+        MemSets.push_back(MI);
+  }
+
+  if (MemSets.empty())
+    return false;
+
+  DomConditionCache DC;
+  for (BasicBlock &BB : F)
+    if (auto *BI = dyn_cast<CondBrInst>(BB.getTerminator()))
+      DC.registerBranch(BI);
+
+  const DataLayout &DL = F.getDataLayout();
+  SimplifyQuery SQ(DL, &TLI, &DT, &AC, nullptr,
+                   /*UseInstrInfo=*/true, /*CanUseUndef=*/false, &DC);
+  SmallVector<MemSetInst *, 4> MemSetsToGuard;
+
+  // Determine all candidates before changing the CFG so the dominating
+  // condition cache remains valid for every query.
+  for (MemSetInst *MI : MemSets) {
+    KnownBits KnownLen =
+        computeKnownBits(MI->getLength(), SQ.getWithInstruction(MI));
+    if (KnownLen.getMaxValue().isOne())
+      MemSetsToGuard.push_back(MI);
+  }
+
+  if (MemSetsToGuard.empty())
+    return false;
+
+  DomTreeUpdater DTU(DT, DomTreeUpdater::UpdateStrategy::Lazy);
+  for (MemSetInst *MI : MemSetsToGuard) {
+    IRBuilder<> B(MI);
+    B.SetCurrentDebugLocation(MI->getDebugLoc());
+    Value *IsNonZero = B.CreateIsNotNull(MI->getLength(), "memset.notzero");
+    Instruction *ThenTerm = SplitBlockAndInsertIfThen(
+        IsNonZero, MI->getIterator(), /*Unreachable=*/false,
+        /*BranchWeights=*/nullptr, &DTU);
+    MI->moveBefore(ThenTerm->getIterator());
+    MI->setLength((uint64_t)1);
+    ++NumMemSetsGuarded;
+  }
+
+  return true;
+}
+
 /// This is the entry point for folds that could be implemented in regular
 /// InstCombine, but they are separated because they are not expected to
 /// occur frequently and/or have more than a constant-length pattern match.
@@ -2523,6 +2584,10 @@ static bool runImpl(Function &F, AssumptionCache &AC, TargetTransformInfo &TTI,
   const DataLayout &DL = F.getDataLayout();
   TruncInstCombine TIC(AC, TLI, DL, DT);
   MadeChange |= TIC.run(F);
+  if (foldMemSetWithSingleByteLength(F, TLI, AC, DT)) {
+    MadeChange = true;
+    MadeCFGChange = true;
+  }
   MadeChange |= foldUnusualPatterns(F, DT, TTI, TLI, AA, AC, MadeCFGChange);
   return MadeChange;
 }
