@@ -1067,6 +1067,50 @@ void GISelValueTracking::computeKnownBitsImpl(Register R, KnownBits &Known,
     }
     break;
   }
+
+  case TargetOpcode::G_INSERT_SUBVECTOR: {
+    GInsertSubvector &Insert = cast<GInsertSubvector>(MI);
+
+    Register Src = Insert.getBigVec();
+    Register Sub = Insert.getSubVec();
+    uint64_t Idx = Insert.getIndexImm();
+
+    LLT SrcTy = MRI.getType(Src);
+    LLT SubTy = MRI.getType(Sub);
+
+    APInt DemandedSubElts;
+    APInt DemandedSrcElts;
+
+    if (SrcTy.isScalableVector()) {
+      DemandedSubElts = SubTy.isScalableVector()
+                            ? APInt(1, 1)
+                            : APInt::getAllOnes(SubTy.getNumElements());
+      DemandedSrcElts = APInt(1, 1);
+    } else {
+      unsigned NumSubElts = SubTy.getNumElements();
+      DemandedSubElts = DemandedElts.extractBits(NumSubElts, Idx);
+      DemandedSrcElts = DemandedElts;
+      DemandedSrcElts.clearBits(Idx, Idx + NumSubElts);
+    }
+
+    Known.setAllConflict();
+
+    if (!!DemandedSubElts) {
+      computeKnownBitsImpl(Sub, Known2, DemandedSubElts, Depth + 1);
+      Known = Known.intersectWith(Known2);
+
+      if (Known.isUnknown())
+        break;
+    }
+
+    if (!!DemandedSrcElts) {
+      computeKnownBitsImpl(Src, Known2, DemandedSrcElts, Depth + 1);
+      Known = Known.intersectWith(Known2);
+    }
+
+    break;
+  }
+
   case TargetOpcode::G_SHUFFLE_VECTOR: {
     APInt DemandedLHS, DemandedRHS;
     // Collect the known bits that are shared by every vector element referenced
@@ -1289,7 +1333,7 @@ void GISelValueTracking::computeKnownFPClass(Register R,
       // match !isnan(x) ? x : y
       FilterLHS = MaskIfTrue;
     } else if (TestedValue == RHS) { // && IsExactClass
-      // match !isnan(x) ? y : x
+                                     // match !isnan(x) ? y : x
       FilterRHS = MaskIfFalse;
     }
 
@@ -1933,7 +1977,7 @@ void GISelValueTracking::computeKnownFPClass(Register R,
 
     break;
   }
-  // case TargetOpcode::G_MERGE_VALUES:
+    // case TargetOpcode::G_MERGE_VALUES:
   case TargetOpcode::G_BUILD_VECTOR:
   case TargetOpcode::G_CONCAT_VECTORS: {
     GMergeLikeInstr &Merge = cast<GMergeLikeInstr>(MI);
@@ -2178,9 +2222,9 @@ bool GISelValueTracking::isKnownNeverNaN(Register Val, bool SNaN) {
     case TargetOpcode::G_FMAD:
     case TargetOpcode::G_FSQRT:
     case TargetOpcode::G_STRICT_FSQRT:
-    // Note: G_FABS and G_FNEG are bit-manipulation ops that preserve sNaN
-    // exactly (LLVM LangRef: "never change anything except possibly the sign
-    // bit"). They must NOT be listed here.
+      // Note: G_FABS and G_FNEG are bit-manipulation ops that preserve sNaN
+      // exactly (LLVM LangRef: "never change anything except possibly the sign
+      // bit"). They must NOT be listed here.
     case TargetOpcode::G_FSIN:
     case TargetOpcode::G_FCOS:
     case TargetOpcode::G_FSINCOS:
