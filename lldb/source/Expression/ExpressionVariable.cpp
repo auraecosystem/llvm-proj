@@ -11,6 +11,9 @@
 #include "lldb/Target/Target.h"
 #include "lldb/Utility/LLDBLog.h"
 #include "lldb/Utility/Log.h"
+
+#include "llvm/Support/Error.h"
+
 #include <optional>
 
 using namespace lldb_private;
@@ -81,10 +84,13 @@ void ExpressionVariable::TransferAddress(bool force) {
 
     Status error;
     Log *log = GetLog(LLDBLog::Expressions);
-    lldb::addr_t cur_value =
-        process_sp->ReadPointerFromMemory(live_addr, error);
-    if (error.Fail())
+    llvm::Expected<lldb::addr_t> cur_value_or_err =
+        process_sp->ReadPointerFromMemory(live_addr);
+    if (!cur_value_or_err) {
+      llvm::consumeError(cur_value_or_err.takeError());
       return;
+    }
+    lldb::addr_t cur_value = *cur_value_or_err;
 
     if (cur_value != static_addr.address) {
       LLDB_LOG(log,

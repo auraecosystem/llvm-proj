@@ -38,8 +38,14 @@ static lldb::addr_t DerefToNSErrorPointer(ValueObject &valobj) {
       Flags pointee_flags(pointee_type.GetTypeInfo());
       if (pointee_flags.AllSet(eTypeIsPointer)) {
         if (ProcessSP process_sp = valobj.GetProcessSP()) {
-          Status error;
-          ptr_value = process_sp->ReadPointerFromMemory(ptr_value, error);
+          llvm::Expected<lldb::addr_t> ptr_or_err =
+              process_sp->ReadPointerFromMemory(ptr_value);
+          if (ptr_or_err) {
+            ptr_value = *ptr_or_err;
+          } else {
+            llvm::consumeError(ptr_or_err.takeError());
+            ptr_value = LLDB_INVALID_ADDRESS;
+          }
         }
       }
     }
@@ -69,9 +75,14 @@ bool lldb_private::formatters::NSError_SummaryProvider(
   if (error.Fail())
     return false;
 
-  lldb::addr_t domain_str_value =
-      process_sp->ReadPointerFromMemory(domain_location, error);
-  if (error.Fail() || domain_str_value == LLDB_INVALID_ADDRESS)
+  llvm::Expected<lldb::addr_t> domain_str_value_or_err =
+      process_sp->ReadPointerFromMemory(domain_location);
+  if (!domain_str_value_or_err) {
+    llvm::consumeError(domain_str_value_or_err.takeError());
+    return false;
+  }
+  lldb::addr_t domain_str_value = *domain_str_value_or_err;
+  if (domain_str_value == LLDB_INVALID_ADDRESS)
     return false;
 
   if (!domain_str_value) {
@@ -146,10 +157,14 @@ public:
     size_t ptr_size = process_sp->GetAddressByteSize();
 
     userinfo_location += 4 * ptr_size;
-    Status error;
-    lldb::addr_t userinfo =
-        process_sp->ReadPointerFromMemory(userinfo_location, error);
-    if (userinfo == LLDB_INVALID_ADDRESS || error.Fail())
+    llvm::Expected<lldb::addr_t> userinfo_or_err =
+        process_sp->ReadPointerFromMemory(userinfo_location);
+    if (!userinfo_or_err) {
+      llvm::consumeError(userinfo_or_err.takeError());
+      return lldb::ChildCacheState::eRefetch;
+    }
+    lldb::addr_t userinfo = *userinfo_or_err;
+    if (userinfo == LLDB_INVALID_ADDRESS)
       return lldb::ChildCacheState::eRefetch;
     InferiorSizedWord isw(userinfo, *process_sp);
     TypeSystemClangSP scratch_ts_sp =

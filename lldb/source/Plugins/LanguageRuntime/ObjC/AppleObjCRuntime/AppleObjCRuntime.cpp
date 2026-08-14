@@ -40,6 +40,8 @@
 
 #include "Plugins/TypeSystem/Clang/TypeSystemClang.h"
 
+#include "llvm/Support/Error.h"
+
 #include <vector>
 
 using namespace lldb;
@@ -584,9 +586,13 @@ ThreadSP AppleObjCRuntime::GetBacktraceThreadFromException(
   size_t ptr_size = m_process->GetAddressByteSize();
   std::vector<lldb::addr_t> pcs;
   for (size_t idx = 0; idx < count; idx++) {
-    Status error;
-    addr_t pc = m_process->ReadPointerFromMemory(
-        frames_addr + (ignore + idx) * ptr_size, error);
+    addr_t pc = LLDB_INVALID_ADDRESS;
+    if (llvm::Expected<lldb::addr_t> pc_or_err =
+            m_process->ReadPointerFromMemory(frames_addr +
+                                             (ignore + idx) * ptr_size))
+      pc = *pc_or_err;
+    else
+      llvm::consumeError(pc_or_err.takeError());
     pcs.push_back(pc);
   }
 

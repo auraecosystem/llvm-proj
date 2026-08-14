@@ -27,6 +27,7 @@
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/DJB.h"
+#include "llvm/Support/Error.h"
 #include <optional>
 
 using namespace lldb;
@@ -280,10 +281,12 @@ ObjCLanguageRuntime::GetClassDescriptor(ValueObject &valobj) {
 
       Process *process = exe_ctx.GetProcessPtr();
       if (process) {
-        Status error;
-        ObjCISA isa = process->ReadPointerFromMemory(isa_pointer, error);
-        if (isa != LLDB_INVALID_ADDRESS)
-          objc_class_sp = GetClassDescriptorFromISA(isa);
+        llvm::Expected<lldb::addr_t> isa_or_err =
+            process->ReadPointerFromMemory(isa_pointer);
+        if (!isa_or_err)
+          llvm::consumeError(isa_or_err.takeError());
+        else if (*isa_or_err != LLDB_INVALID_ADDRESS)
+          objc_class_sp = GetClassDescriptorFromISA(*isa_or_err);
       }
     }
   }

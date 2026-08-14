@@ -63,6 +63,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/Sequence.h"
+#include "llvm/Support/Error.h"
 
 #include <cstdint>
 #include <memory>
@@ -1441,7 +1442,12 @@ public:
         cursor += unsigned_byte_size;
 
         // void *buckets;
-        m_buckets_ptr = m_process->ReadPointerFromMemory(cursor, err);
+        m_buckets_ptr = LLDB_INVALID_ADDRESS;
+        if (llvm::Expected<lldb::addr_t> buckets_ptr_or_err =
+                m_process->ReadPointerFromMemory(cursor))
+          m_buckets_ptr = *buckets_ptr_or_err;
+        else
+          llvm::consumeError(buckets_ptr_or_err.takeError());
 
         success = m_count > 0 && m_buckets_ptr != LLDB_INVALID_ADDRESS;
       }
@@ -1507,19 +1513,25 @@ public:
       size_t map_pair_size = m_parent.m_map_pair_size;
       lldb::addr_t pair_ptr = pairs_ptr + (m_index * map_pair_size);
 
-      Status err;
-
-      lldb::addr_t key =
-          m_parent.m_process->ReadPointerFromMemory(pair_ptr, err);
-      if (!err.Success())
+      llvm::Expected<lldb::addr_t> key_or_err =
+          m_parent.m_process->ReadPointerFromMemory(pair_ptr);
+      if (!key_or_err) {
+        llvm::consumeError(key_or_err.takeError());
         return element();
-      lldb::addr_t value = m_parent.m_process->ReadPointerFromMemory(
-          pair_ptr + m_parent.m_process->GetAddressByteSize(), err);
-      if (!err.Success())
+      }
+      lldb::addr_t key = *key_or_err;
+      llvm::Expected<lldb::addr_t> value_or_err =
+          m_parent.m_process->ReadPointerFromMemory(
+              pair_ptr + m_parent.m_process->GetAddressByteSize());
+      if (!value_or_err) {
+        llvm::consumeError(value_or_err.takeError());
         return element();
+      }
+      lldb::addr_t value = *value_or_err;
 
       std::string key_string;
 
+      Status err;
       m_parent.m_process->ReadCStringFromMemory(key, key_string, err);
       if (!err.Success())
         return element();
@@ -1536,17 +1548,18 @@ public:
       const lldb::addr_t pairs_ptr = m_parent.m_buckets_ptr;
       const size_t map_pair_size = m_parent.m_map_pair_size;
       const lldb::addr_t invalid_key = m_parent.m_invalid_key;
-      Status err;
 
       while (m_index--) {
         lldb::addr_t pair_ptr = pairs_ptr + (m_index * map_pair_size);
-        lldb::addr_t key =
-            m_parent.m_process->ReadPointerFromMemory(pair_ptr, err);
+        llvm::Expected<lldb::addr_t> key_or_err =
+            m_parent.m_process->ReadPointerFromMemory(pair_ptr);
 
-        if (!err.Success()) {
+        if (!key_or_err) {
+          llvm::consumeError(key_or_err.takeError());
           m_index = -1;
           return;
         }
+        lldb::addr_t key = *key_or_err;
 
         if (key != invalid_key)
           return;
@@ -1660,8 +1673,13 @@ AppleObjCRuntimeV2::GetClassDescriptorImpl(ValueObject &valobj,
   if (!process)
     return objc_class_sp;
 
-  Status error;
-  ObjCISA isa = process->ReadPointerFromMemory(isa_pointer, error);
+  llvm::Expected<lldb::addr_t> isa_or_err =
+      process->ReadPointerFromMemory(isa_pointer);
+  if (!isa_or_err) {
+    llvm::consumeError(isa_or_err.takeError());
+    return objc_class_sp;
+  }
+  ObjCISA isa = *isa_or_err;
   if (isa == LLDB_INVALID_ADDRESS)
     return objc_class_sp;
 
@@ -1702,9 +1720,11 @@ lldb::addr_t AppleObjCRuntimeV2::GetTaggedPointerObfuscator() {
         symbol->GetLoadAddress(&process->GetTarget());
 
     if (g_gdb_obj_obfuscator_ptr != LLDB_INVALID_ADDRESS) {
-      Status error;
-      m_tagged_pointer_obfuscator =
-          process->ReadPointerFromMemory(g_gdb_obj_obfuscator_ptr, error);
+      if (llvm::Expected<lldb::addr_t> obfuscator_or_err =
+              process->ReadPointerFromMemory(g_gdb_obj_obfuscator_ptr))
+        m_tagged_pointer_obfuscator = *obfuscator_or_err;
+      else
+        llvm::consumeError(obfuscator_or_err.takeError());
     }
   }
   // If we don't have a correct value at this point, there must be no
@@ -1733,9 +1753,11 @@ lldb::addr_t AppleObjCRuntimeV2::GetISAHashTablePointer() {
           symbol->GetLoadAddress(&process->GetTarget());
 
       if (gdb_objc_realized_classes_ptr != LLDB_INVALID_ADDRESS) {
-        Status error;
-        m_isa_hash_table_ptr = process->ReadPointerFromMemory(
-            gdb_objc_realized_classes_ptr, error);
+        if (llvm::Expected<lldb::addr_t> isa_hash_table_ptr_or_err =
+                process->ReadPointerFromMemory(gdb_objc_realized_classes_ptr))
+          m_isa_hash_table_ptr = *isa_hash_table_ptr_or_err;
+        else
+          llvm::consumeError(isa_hash_table_ptr_or_err.takeError());
       }
     }
   }
@@ -1767,19 +1789,22 @@ AppleObjCRuntimeV2::SharedCacheImageHeaders::CreateSharedCacheImageHeaders(
     return nullptr;
   }
 
-  Status error;
-  lldb::addr_t objc_debug_headerInfoRWs_ptr =
-      process->ReadPointerFromMemory(objc_debug_headerInfoRWs_addr, error);
-  if (error.Fail()) {
+  llvm::Expected<lldb::addr_t> objc_debug_headerInfoRWs_ptr_or_err =
+      process->ReadPointerFromMemory(objc_debug_headerInfoRWs_addr);
+  if (!objc_debug_headerInfoRWs_ptr_or_err) {
+    llvm::consumeError(objc_debug_headerInfoRWs_ptr_or_err.takeError());
     LLDB_LOG(log,
              "Failed to read address of 'objc_debug_headerInfoRWs' at {0:x}",
              objc_debug_headerInfoRWs_addr);
     return nullptr;
   }
+  lldb::addr_t objc_debug_headerInfoRWs_ptr =
+      *objc_debug_headerInfoRWs_ptr_or_err;
 
   const size_t metadata_size =
       sizeof(uint32_t) + sizeof(uint32_t); // count + entsize
   DataBufferHeap metadata_buffer(metadata_size, '\0');
+  Status error;
   process->ReadMemory(objc_debug_headerInfoRWs_ptr, metadata_buffer.GetBytes(),
                       metadata_size, error);
   if (error.Fail()) {
@@ -3212,10 +3237,14 @@ AppleObjCRuntimeV2::TaggedPointerVendorRuntimeAssisted::GetClassDescriptor(
     Process *process(m_runtime.GetProcess());
     uintptr_t slot_ptr = slot * process->GetAddressByteSize() +
                          m_objc_debug_taggedpointer_classes;
-    Status error;
-    uintptr_t slot_data = process->ReadPointerFromMemory(slot_ptr, error);
-    if (error.Fail() || slot_data == 0 ||
-        slot_data == uintptr_t(LLDB_INVALID_ADDRESS))
+    llvm::Expected<lldb::addr_t> slot_data_or_err =
+        process->ReadPointerFromMemory(slot_ptr);
+    if (!slot_data_or_err) {
+      llvm::consumeError(slot_data_or_err.takeError());
+      return nullptr;
+    }
+    uintptr_t slot_data = *slot_data_or_err;
+    if (slot_data == 0 || slot_data == uintptr_t(LLDB_INVALID_ADDRESS))
       return nullptr;
     actual_class_descriptor_sp =
         m_runtime.GetClassDescriptorFromISA((ObjCISA)slot_data);
@@ -3308,10 +3337,14 @@ AppleObjCRuntimeV2::TaggedPointerVendorExtended::GetClassDescriptor(
     Process *process(m_runtime.GetProcess());
     uintptr_t slot_ptr = slot * process->GetAddressByteSize() +
                          m_objc_debug_taggedpointer_ext_classes;
-    Status error;
-    uintptr_t slot_data = process->ReadPointerFromMemory(slot_ptr, error);
-    if (error.Fail() || slot_data == 0 ||
-        slot_data == uintptr_t(LLDB_INVALID_ADDRESS))
+    llvm::Expected<lldb::addr_t> slot_data_or_err =
+        process->ReadPointerFromMemory(slot_ptr);
+    if (!slot_data_or_err) {
+      llvm::consumeError(slot_data_or_err.takeError());
+      return nullptr;
+    }
+    uintptr_t slot_data = *slot_data_or_err;
+    if (slot_data == 0 || slot_data == uintptr_t(LLDB_INVALID_ADDRESS))
       return nullptr;
     actual_class_descriptor_sp =
         m_runtime.GetClassDescriptorFromISA((ObjCISA)slot_data);
@@ -3519,11 +3552,13 @@ bool AppleObjCRuntimeV2::GetCFBooleanValuesIfNeeded() {
       return LLDB_INVALID_ADDRESS;
 
     lldb::addr_t addr = symbol->GetLoadAddress(&GetProcess()->GetTarget());
-    Status error;
-    addr = GetProcess()->ReadPointerFromMemory(addr, error);
-    if (error.Fail())
+    llvm::Expected<lldb::addr_t> addr_or_err =
+        GetProcess()->ReadPointerFromMemory(addr);
+    if (!addr_or_err) {
+      llvm::consumeError(addr_or_err.takeError());
       return LLDB_INVALID_ADDRESS;
-    return addr;
+    }
+    return *addr_or_err;
   };
 
   lldb::addr_t false_addr = get_symbol(g_dunder_kCFBooleanFalse, g_kCFBooleanFalse);
