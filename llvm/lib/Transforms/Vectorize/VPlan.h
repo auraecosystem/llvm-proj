@@ -5009,6 +5009,13 @@ public:
     return getScalarHeader()->getIRBasicBlock()->getDataLayout();
   }
 
+  std::optional<uint64_t> getMaxVScale() const {
+    const Function &F = *getScalarHeader()->getIRBasicBlock()->getParent();
+    if (F.hasFnAttribute(Attribute::VScaleRange))
+      return F.getFnAttribute(Attribute::VScaleRange).getVScaleRangeMax();
+    return std::nullopt;
+  }
+
   void addVF(ElementCount VF) { VFs.insert(VF); }
 
   void setVF(ElementCount VF) {
