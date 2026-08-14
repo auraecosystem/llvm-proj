@@ -666,6 +666,164 @@ OutlinedFunctionDecl *BuildSYCLKernelEntryPointOutline(Sema &SemaRef,
   return OFD;
 }
 
+NamespaceDecl *getSyclNamespace(Sema &SemaRef, SourceLocation Loc) {
+  // TODO too slow; cache this
+  ASTContext &Ctx = SemaRef.getASTContext();
+  IdentifierInfo const &SyclNamespaceID = Ctx.Idents.get("sycl");
+
+  LookupResult NamespaceResult(SemaRef, &SyclNamespaceID, Loc,
+                               Sema::LookupNamespaceName);
+  SemaRef.LookupQualifiedName(NamespaceResult, Ctx.getTranslationUnitDecl());
+
+  if (NamespaceResult.isAmbiguous())
+    return nullptr;
+
+  return NamespaceResult.getAsSingle<NamespaceDecl>();
+}
+
+struct DeviceCopyableResult {
+  bool copyable;
+  // PD contains a(n):
+  // - error, if queried type is not copyable.
+  // - warning, if queried type is marked copyable but detected to be non-device
+  //   copyable.
+  std::optional<PartialDiagnostic> PD;
+};
+
+bool isMarkedDeviceCopyable(Sema &SemaRef, const QualType &Ty,
+                            SourceLocation Loc) {
+  ASTContext &Ctx = SemaRef.getASTContext();
+  // TODO too slow; cache this
+  NamespaceDecl *SyclNamespace = getSyclNamespace(SemaRef, Loc);
+  if (!SyclNamespace) {
+    // TODO Decide if I throw error or just let it pass
+    // - Throw error: Assumes the SYCL namespace must exist
+    // - Let it pass: Assumes that the SYCL namespace might not necessarily be
+    // declared
+    llvm::errs() << "debug1\n";
+    return false;
+  }
+
+  // is_device_copyable Identifier
+  IdentifierInfo const &IDCIdent = Ctx.Idents.get("is_device_copyable");
+
+  LookupResult IdentResult(SemaRef, &IDCIdent, Loc, Sema::LookupOrdinaryName);
+  SemaRef.LookupQualifiedName(IdentResult, SyclNamespace);
+
+  if (IdentResult.isAmbiguous()) {
+    // TODO warn or error
+    llvm::errs() << "debug2\n";
+    return false;
+  }
+
+  ClassTemplateDecl *IDCDecl = IdentResult.getAsSingle<ClassTemplateDecl>();
+  if (nullptr == IDCDecl) {
+    // TODO simply let go; it's undefined
+    llvm::errs() << "debug3\n";
+    return false;
+  }
+
+  TemplateArgumentListInfo Args{};
+  TemplateArgument TyArg{Ty};
+  Args.addArgument(
+      SemaRef.getTrivialTemplateArgumentLoc(TyArg, QualType{}, Loc));
+
+  QualType IDCTrait = SemaRef.CheckTemplateIdType(
+      ElaboratedTypeKeyword::None, TemplateName{IDCDecl}, Loc, Args,
+      /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
+
+  if (IDCTrait.isNull()) {
+    // TODO simply let go; it's undefined
+    llvm::errs() << "debug4\n";
+    return false;
+  }
+  if (SemaRef.RequireCompleteType(Loc, IDCTrait,
+                                  diag::err_sycl_incomplete_type_trait)) {
+    // TODO do I need this if?
+    llvm::errs() << "debug5\n";
+    return false;
+  }
+
+  CXXRecordDecl *RD = IDCTrait->getAsCXXRecordDecl();
+  assert(RD && "specialization of class template is not a class?");
+
+  // Look up the ::value member.
+  IdentifierInfo const &ValueIdent = Ctx.Idents.get("value");
+  LookupResult ValueResult(SemaRef, &ValueIdent, Loc, Sema::LookupOrdinaryName);
+  SemaRef.LookupQualifiedName(ValueResult, RD);
+  if (ValueResult.empty() || ValueResult.isAmbiguous()) {
+    // TODO should I error or let go?
+    // definitely error on ambiguous, but what about empty?
+    llvm::errs() << "debug6\n";
+    return false;
+  }
+
+  ExprResult ValueExpr = SemaRef.BuildDeclarationNameExpr(
+      CXXScopeSpec{}, ValueResult, /*NeedsADL=*/false);
+  if (ValueExpr.isInvalid()) {
+    // TODO compiler error: this shouldn't happen?
+    llvm::errs() << "debug7\n";
+    return false;
+  }
+
+  struct ICEDiagnoser : Sema::VerifyICEDiagnoser {
+    QualType &TraitTy;
+    Expr *GotExpr;
+    ICEDiagnoser(QualType &TT, Expr *E) : TraitTy(TT), GotExpr(E) {}
+    Sema::SemaDiagnosticBuilder diagnoseNotICE(Sema &S,
+                                               SourceLocation Loc) override {
+      return S.Diag(Loc, diag::err_sycl_unexpected_type_trait_val)
+             << TraitTy << "std::true_type or std::false_type" << GotExpr;
+    }
+  } Diagnoser(IDCTrait, ValueExpr.get());
+
+  llvm::APSInt IDCValue;
+  ValueExpr = SemaRef.VerifyIntegerConstantExpression(ValueExpr.get(),
+                                                      &IDCValue, Diagnoser);
+  if (ValueExpr.isInvalid()) {
+    // TODO compiler error: this shouldn't happen?
+    llvm::errs() << "debug8\n";
+    return false;
+  }
+
+  return IDCValue.getBoolValue();
+}
+
+// TODO should these results be cached?
+DeviceCopyableResult isDeviceCopyable(Sema &SemaRef, const QualType &Ty,
+                                      SourceLocation Loc) {
+  // No need to lookup anything if trivially copyable already
+  ASTContext &Ctx = SemaRef.getASTContext();
+  if (Ty.isTriviallyCopyableType(Ctx))
+    return {true, /*PD=*/std::nullopt};
+
+  bool markedCopyable = isMarkedDeviceCopyable(SemaRef, Ty, Loc);
+  if (const CXXRecordDecl *RD = Ty->getAsCXXRecordDecl()) {
+    // Set all lambdas as copyable: Future traversal passes will determine
+    // whether or not the parameters/capture of the lambda are actually
+    // copyable.
+    if (RD->isLambda())
+      return {true, /*PD=*/std::nullopt};
+    // TODO confirm:
+    // - does RD have at least one eligible copy constructor, move constructor,
+    // copy assignment operator, or move assignment operator?
+    //   - for each of aforementioned, ensure it is public
+    //   - confirm each does a bitwise copy (perhaps not possible, up to the
+    //   user to enforce)
+    // - confirm it has a non deleted destructor
+    //   - does the destructor have "no effect"? (perhaps not possible, up to
+    //   user to enforce)
+  }
+  // TODO subsequent base classes shouldn't be checked for not device copyable
+
+  if (!markedCopyable)
+    return {false,
+            PartialDiagnostic(diag::err_sycl_kernel_param_not_device_copyable,
+                              SemaRef.Context.getDiagAllocator())
+                << Ty};
+  return {true, /*PD=*/std::nullopt};
+}
+
 class KernelParamsChecker : public ConstSubobjectVisitor<KernelParamsChecker> {
   SemaSYCL &SemaSYCLRef;
   bool IsValid = true;
@@ -673,6 +831,22 @@ class KernelParamsChecker : public ConstSubobjectVisitor<KernelParamsChecker> {
       llvm::PointerUnion<const ParmVarDecl *, const CXXBaseSpecifier *,
                          const FieldDecl *>;
   SmallVector<ObjectAccess, 4> ObjectAccessPath;
+
+  struct DiagDetails {
+    QualType Type;
+    SourceLocation Loc;
+  };
+
+  // Return diagnostics info for an 'ObjectAccess' stored on ObjectAccessPath
+  DiagDetails getObjectAccessDiagDetails(ObjectAccess o) {
+    if (auto *PVD = dyn_cast<const ParmVarDecl *>(o))
+      return {PVD->getType(), PVD->getLocation()};
+    if (auto *FD = dyn_cast<const FieldDecl *>(o))
+      return {FD->getType(), FD->getLocation()};
+    if (auto *BS = dyn_cast<const CXXBaseSpecifier *>(o))
+      return {BS->getType(), BS->getBaseTypeLoc()};
+    llvm_unreachable("Unexpected type in ObjectAccess");
+  }
 
   void emitObjectAccessPathNotes() {
     for (auto Parent : llvm::reverse(ObjectAccessPath)) {
@@ -707,7 +881,7 @@ public:
   void checkParameter(const ParmVarDecl *PVD) {
     ObjectAccessPath.push_back(PVD);
     // Check the immediate type of the parameter.
-    if (checkType(PVD->getType())) {
+    if (checkType(PVD->getType()) && checkDeviceCopyable(PVD->getType())) {
       // If type checking wasn't short circuited, visit subobjects to check
       // them.
       visit(PVD->getType());
@@ -723,7 +897,8 @@ public:
 
   bool visitFieldDeclPre(const FieldDecl *FD) {
     ObjectAccessPath.push_back(FD);
-    return checkType(FD->getType());
+    return checkType(FD->getType()) && checkDeviceCopyable(FD->getType());
+    // TODO: do we need to check if a class's fields are deviceCopyable?
   }
 
   // Returns true if subobjects should be visited and false otherwise.
@@ -748,6 +923,58 @@ public:
       // kernel parameter types contained within the referenced type
       // might not be relevant once the programmer addresses the
       // invalid use of a reference.
+      IsValid = false;
+      return false;
+    }
+
+    // TODO
+    // - if a class is marked as copyable, I should STOP descending into the
+    // class's subfields
+    //   - we STOP because the user's declaration that a class is copyable
+    //   should overwrite
+    //     the results of future traversals; we shouldn't descend any further
+    //   - although, because we want to catch classes that are obviously not
+    //   copyable, we'll
+    //     need to do a shallow traversal in the future, checking that there
+    //     aren't data members in the class that are obviously not copyable:
+    //     this will need to be its own function
+    //     - the stop condition should be if there are stuff that obviously
+    //     breaks SYCL spec
+    //       for "is device copyable"
+    // - if a class is not marked as copyable, _then_ descend into the class's
+    // subfields
+    //   - this is current behavior
+
+    // TODO Issue warning if type is obviously not copyable
+    // ... you can do this by making some sort of dict for memoizing whether or
+    // not a field/known type is not copyable
+
+    // TODO Do I care about deep traversal + checking if every subfield within a
+    // class is conformant?
+    // TODO Do I at least need to dive into the lambdas
+    return true;
+  }
+
+  bool checkDeviceCopyable(QualType Ty) {
+    auto DirectParent = ObjectAccessPath.back();
+    QualType Type = Ty;
+
+    DiagDetails Detail = getObjectAccessDiagDetails(DirectParent);
+    // Since references are allowed as direct kernel parameters, we need to
+    // explicitly check the referenced type:
+    if (Ty->isReferenceType() && isa<const ParmVarDecl *>(DirectParent)) {
+      Type = Ty->getPointeeType();
+    }
+    const DeviceCopyableResult DCR =
+        isDeviceCopyable(SemaSYCLRef.SemaRef, Type, Detail.Loc);
+    if (DCR.PD) {
+      // Emit diagnostics if any were generated.
+      SemaSYCLRef.Diag(Detail.Loc, DCR.PD.value());
+      emitObjectAccessPathNotes();
+    }
+    if (!DCR.copyable) {
+      assert(DCR.PD && "DeviceCopyableResult must emit an explanatory "
+                       "diagnostic if Ty is not device copyable");
       IsValid = false;
       return false;
     }
