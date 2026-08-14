@@ -1128,19 +1128,21 @@ VPIRValue *vputils::tryToFoldLiveIns(VPSingleDefRecipe &R,
         Ops.pop_back();
       }
       Type *I1Ty = IntegerType::getInt1Ty(Plan.getContext());
-      if (Plan.hasScalableVF())
-        // We never produce scalable ALMs foldable to false at the moment.
-        // TODO: We do produce scalable ALMs foldable to true, but we would need
-        // access to the vscale range to fold it.
-        return nullptr;
+      ElementCount MaxVF =
+          max_element(Plan.vectorFactors(), ElementCount::isKnownLT)
+              ->multiplyCoefficientBy(Multiplier);
 
-      // We do not produce ALMs foldable to false at the moment.
-      unsigned MaxVF = Multiplier * max_element(Plan.vectorFactors(),
-                                                ElementCount::isKnownLT)
-                                        ->getFixedValue();
+      // We rely on the fact that there is one VPlan for fixed-vectors and
+      // another for scalable-vectors: we can only proceed with the scalable
+      // VPlan if a vscale_range function attribute was found.
+      if (MaxVF.isScalable() && !Plan.getMaxVScale())
+        return nullptr;
+      uint64_t MaxVFScaled = MaxVF.getKnownMinValue() *
+                             (MaxVF.isScalable() ? *Plan.getMaxVScale() : 1);
       if (auto *C = dyn_cast_if_present<Constant>(
               Folder.FoldIntrinsic(Intrinsic::get_active_lane_mask, Ops,
-                                   FixedVectorType::get(I1Ty, MaxVF))))
+                                   FixedVectorType::get(I1Ty, MaxVFScaled))))
+        // We do not produce ALMs foldable to false at the moment.
         if (C->isOneValue())
           return ConstantInt::getTrue(I1Ty);
     }
