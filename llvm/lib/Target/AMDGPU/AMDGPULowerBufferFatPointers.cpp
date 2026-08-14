@@ -1566,6 +1566,8 @@ class SplitPtrStructs : public InstVisitor<SplitPtrStructs, PtrParts> {
   void setAlign(CallInst *Intr, Align A, unsigned RsrcArgIdx);
   void insertPreMemOpFence(AtomicOrdering Order, SyncScope::ID SSID);
   void insertPostMemOpFence(AtomicOrdering Order, SyncScope::ID SSID);
+  // Builds !{ordering, syncscope}, or !{} when the access is not atomic.
+  Value *getAtomicityMDArg(AtomicOrdering Order, SyncScope::ID SSID);
   Value *handleMemoryInst(Instruction *I, Value *Arg, Value *Ptr, Type *Ty,
                           Align Alignment, AtomicOrdering Order,
                           bool IsVolatile, SyncScope::ID SSID);
@@ -1872,6 +1874,17 @@ void SplitPtrStructs::setAlign(CallInst *Intr, Align A, unsigned RsrcArgIdx) {
   Intr->addParamAttr(RsrcArgIdx, Attribute::getWithAlignment(Ctx, A));
 }
 
+Value *SplitPtrStructs::getAtomicityMDArg(AtomicOrdering Order,
+                                          SyncScope::ID SSID) {
+  LLVMContext &Ctx = IRB.getContext();
+  if (Order == AtomicOrdering::NotAtomic)
+    return MetadataAsValue::get(Ctx, MDNode::get(Ctx, {}));
+  StringRef Scope = Ctx.getSyncScopeName(SSID).value_or("");
+  Metadata *Ops[] = {MDString::get(Ctx, toIRString(Order)),
+                     MDString::get(Ctx, Scope)};
+  return MetadataAsValue::get(Ctx, MDNode::get(Ctx, Ops));
+}
+
 void SplitPtrStructs::insertPreMemOpFence(AtomicOrdering Order,
                                           SyncScope::ID SSID) {
   switch (Order) {
@@ -2021,6 +2034,8 @@ Value *SplitPtrStructs::handleMemoryInst(Instruction *I, Value *Arg, Value *Ptr,
     }
   }
 
+  Args.push_back(getAtomicityMDArg(Order, SSID));
+
   CallInst *Call = IRB.CreateIntrinsicWithoutFolding(IID, Ty, Args);
   copyMetadata(Call, I);
   setAlign(Call, Alignment, Arg ? 1 : 0);
@@ -2091,7 +2106,7 @@ PtrParts SplitPtrStructs::visitAtomicCmpXchgInst(AtomicCmpXchgInst &AI) {
   CallInst *Call = IRB.CreateIntrinsicWithoutFolding(
       Intrinsic::amdgcn_raw_ptr_buffer_atomic_cmpswap, Ty,
       {AI.getNewValOperand(), AI.getCompareOperand(), Rsrc, Off,
-       IRB.getInt32(0), IRB.getInt32(Aux)});
+       IRB.getInt32(0), IRB.getInt32(Aux), getAtomicityMDArg(Order, SSID)});
   copyMetadata(Call, &AI);
   setAlign(Call, AI.getAlign(), 2);
   Call->takeName(&AI);

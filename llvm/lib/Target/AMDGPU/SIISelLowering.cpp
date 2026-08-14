@@ -1433,6 +1433,28 @@ static unsigned parseSyncscopeMDArg(const CallBase &CI, unsigned ArgIdx) {
   return CI.getContext().getOrInsertSyncScopeID(Scope);
 }
 
+// A buffer instruction is identical whether or not the access is atomic, so
+// the trailing !{ordering, syncscope} argument is the only record of it.
+// Returns std::nullopt for a non-atomic access, and for the intrinsics
+// reaching this dispatch that have no such trailing argument at all.
+static std::optional<std::pair<AtomicOrdering, SyncScope::ID>>
+parseBufferAtomicityMDArg(const CallBase &CI) {
+  auto *MDArg = dyn_cast<MetadataAsValue>(CI.getArgOperand(CI.arg_size() - 1));
+  if (!MDArg)
+    return std::nullopt;
+  auto *MD = cast<MDNode>(MDArg->getMetadata());
+  if (MD->getNumOperands() == 0)
+    return std::nullopt;
+
+  StringRef OrderStr = cast<MDString>(MD->getOperand(0))->getString();
+  std::optional<AtomicOrdering> Order = parseAtomicOrdering(OrderStr);
+  if (!Order)
+    return std::nullopt;
+
+  StringRef Scope = cast<MDString>(MD->getOperand(1))->getString();
+  return std::make_pair(*Order, CI.getContext().getOrInsertSyncScopeID(Scope));
+}
+
 void SITargetLowering::getTgtMemIntrinsic(SmallVectorImpl<IntrinsicInfo> &Infos,
                                           const CallBase &CI,
                                           MachineFunction &MF,
@@ -1454,7 +1476,12 @@ void SITargetLowering::getTgtMemIntrinsic(SmallVectorImpl<IntrinsicInfo> &Infos,
 
     bool IsSPrefetch = IntrID == Intrinsic::amdgcn_s_buffer_prefetch_data;
     if (!IsSPrefetch) {
-      auto *Aux = cast<ConstantInt>(CI.getArgOperand(CI.arg_size() - 1));
+      // Buffer memory intrinsics have a trailing atomicity metadata arg after
+      // the cachepolicy immarg.
+      unsigned AuxIdx = CI.arg_size() - 1;
+      if (isa<MetadataAsValue>(CI.getArgOperand(AuxIdx)))
+        --AuxIdx;
+      auto *Aux = cast<ConstantInt>(CI.getArgOperand(AuxIdx));
       if (Aux->getZExtValue() & AMDGPU::CPol::VOLATILE)
         Flags |= MachineMemOperand::MOVolatile;
     }
@@ -1520,6 +1547,8 @@ void SITargetLowering::getTgtMemIntrinsic(SmallVectorImpl<IntrinsicInfo> &Infos,
         Info.memVT = getValueType(MF.getDataLayout(), DataTy);
 
       Info.flags = Flags | MachineMemOperand::MOStore;
+      if (auto Atomicity = parseBufferAtomicityMDArg(CI))
+        std::tie(Info.order, Info.ssid) = *Atomicity;
     } else {
       // Atomic, NoReturn Sampler or prefetch
       Info.opc = CI.getType()->isVoidTy() ? ISD::INTRINSIC_VOID
@@ -1538,6 +1567,8 @@ void SITargetLowering::getTgtMemIntrinsic(SmallVectorImpl<IntrinsicInfo> &Infos,
           // XXX - Should this be volatile without known ordering?
           Info.flags |= MachineMemOperand::MOVolatile;
           Info.memVT = MVT::getVT(CI.getArgOperand(0)->getType());
+          if (auto Atomicity = parseBufferAtomicityMDArg(CI))
+            std::tie(Info.order, Info.ssid) = *Atomicity;
         }
         break;
       case Intrinsic::amdgcn_raw_buffer_load_lds:
@@ -1578,6 +1609,8 @@ void SITargetLowering::getTgtMemIntrinsic(SmallVectorImpl<IntrinsicInfo> &Infos,
             memVTFromLoadIntrReturn(*this, MF.getDataLayout(), CI.getType(),
                                     std::numeric_limits<unsigned>::max());
         Info.flags = Flags | MachineMemOperand::MOLoad;
+        if (auto Atomicity = parseBufferAtomicityMDArg(CI))
+          std::tie(Info.order, Info.ssid) = *Atomicity;
         Infos.push_back(Info);
         return;
       }
