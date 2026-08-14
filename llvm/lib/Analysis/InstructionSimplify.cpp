@@ -3292,6 +3292,14 @@ static Value *simplifyICmpWithBinOpOnLHS(CmpPredicate Pred, BinaryOperator *LBO,
     }
   }
 
+  // (X - (X urem Y)) u>= 1 iff X u>= Y.
+  Value *X, *Divisor;
+  if (MaxRecurse && Pred == ICmpInst::ICMP_UGE && match(RHS, m_One()) &&
+      match(LBO, m_Sub(m_Value(X), m_URem(m_Deferred(X), m_Value(Divisor)))))
+    if (Value *V =
+            simplifyICmpInst(ICmpInst::ICMP_UGE, X, Divisor, Q, MaxRecurse - 1))
+      return V;
+
   // If x is nonzero:
   // x >>u C <u  x --> true  for C != 0.
   // x >>u C !=  x --> true  for C != 0.
