@@ -20,7 +20,9 @@
 #include "hdr/types/fenv_t.h"
 #include "src/__support/FPUtil/FEnvImpl.h"
 #include <setjmp.h>
+#if HAVE_SIGNAL_H
 #include <signal.h>
+#endif
 
 #if LIBC_TEST_HAS_MATCHERS()
 
@@ -33,31 +35,38 @@ namespace testing {
 #define siglongjmp(buf, val) longjmp(buf, val)
 #endif
 
-#ifdef __FreeBSD__
-using sighandler_t = __sighandler_t *;
-#endif
+static thread_local bool caughtExcept;
+
+#if HAVE_SIGNAL_H
 
 static thread_local sigjmp_buf jumpBuffer;
-static thread_local bool caughtExcept;
 
 static void sigfpeHandler([[maybe_unused]] int sig) {
   caughtExcept = true;
   siglongjmp(jumpBuffer, -1);
 }
 
+#endif // HAVE_SIGNAL_H
+
 FPExceptMatcher::FPExceptMatcher(FunctionCaller *func) {
+#if HAVE_SIGNAL_H
   auto *oldSIGFPEHandler = signal(SIGFPE, &sigfpeHandler);
+#endif
 
   caughtExcept = false;
   fenv_t oldEnv;
   fputil::get_env(&oldEnv);
+#if HAVE_SIGNAL_H
   if (sigsetjmp(jumpBuffer, 1) == 0)
+#endif
     func->call();
   delete func;
   // We restore the previous floating point environment after
   // the call to the function which can potentially raise SIGFPE.
   fputil::set_env(&oldEnv);
+#if HAVE_SIGNAL_H
   signal(SIGFPE, oldSIGFPEHandler);
+#endif
   exceptionRaised = caughtExcept;
 }
 
