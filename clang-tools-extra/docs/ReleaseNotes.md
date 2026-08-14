@@ -10,6 +10,7 @@ myst:
 % ReleaseNotes.md and ReleaseNotesTemplate.txt.
 
 {#extra-clang-tools-release-releasenotestitle}
+
 # Extra Clang Tools {{env.config.release}} {{ (('(In-Progress) ' if env.app.tags.has('PreRelease') else '') ~ 'Release Notes') }}
 
 ```{contents}
@@ -41,11 +42,12 @@ the latest release, please see the [Clang Web Site](https://clang.llvm.org) or
 the [LLVM Web Site](https://llvm.org).
 
 Note that if you are reading this file from a Git checkout or the
-main Clang web page, this document applies to the *next* release, not
+main Clang web page, this document applies to the _next_ release, not
 the current one. To see the release notes for a specific release, please
 see the [releases page](https://llvm.org/releases/).
 
 {#what-s-new-in-extra-clang-tools-release}
+
 ## What's New in Extra Clang Tools {{env.config.release}}?
 
 Some of the major new features and improvements to Extra Clang Tools are listed
@@ -58,7 +60,7 @@ infrastructure are described first, followed by tool-specific sections.
 
 - The deprecated `zircon` clang-tidy module has been removed. Users of
   `zircon-temporary-objects` should migrate to {doc}`fuchsia-temporary-objects
-  <clang-tidy/checks/fuchsia/temporary-objects>`.
+<clang-tidy/checks/fuchsia/temporary-objects>`.
 
 - In 22nd release, The `clang-tidy/ClangTidyModuleRegistry.h` header was deprecated.
   All of the symbols it used to define were moved into `clang-tidy/ClangTidyModule.h`.
@@ -69,6 +71,11 @@ infrastructure are described first, followed by tool-specific sections.
 #### Inlay hints
 
 #### Diagnostics
+
+- Query-based custom clang-tidy checks can now be enabled with the
+  `Diagnostics.ClangTidy.ExperimentalCustomChecks` clangd configuration option.
+  Custom checks are subject to `FastCheckFilter`, and therefore require
+  `FastCheckFilter: Loose` or `None` to run.
 
 #### Semantic Highlighting
 
@@ -101,7 +108,7 @@ infrastructure are described first, followed by tool-specific sections.
 #### New checks
 
 - New {doc}`performance-expensive-value-or
-  <clang-tidy/checks/performance/expensive-value-or>` check.
+<clang-tidy/checks/performance/expensive-value-or>` check.
 
   Finds calls to `value_or` (and alternative spellings `valueOr`,
   `ValueOr`) on optional types where the return type is expensive to copy.
@@ -117,15 +124,15 @@ infrastructure are described first, followed by tool-specific sections.
 #### Changes in existing checks
 
 - Fixed a crash in {doc}`bugprone-misplaced-operator-in-strlen-in-alloc
-  <clang-tidy/checks/bugprone/misplaced-operator-in-strlen-in-alloc>` when
+<clang-tidy/checks/bugprone/misplaced-operator-in-strlen-in-alloc>` when
   checking an array new expression without a size expression.
 
 - Fixed a crash in {doc}`bugprone-std-namespace-modification
-  <clang-tidy/checks/bugprone/std-namespace-modification>` when checking
+<clang-tidy/checks/bugprone/std-namespace-modification>` when checking
   lambda closure types used as template arguments.
 
 - Improved {doc}`cppcoreguidelines-pro-type-member-init
-  <clang-tidy/checks/cppcoreguidelines/pro-type-member-init>` check by treating
+<clang-tidy/checks/cppcoreguidelines/pro-type-member-init>` check by treating
   `std::array` the same as built-in arrays when `IgnoreArrays` option is enabled.
   
 - Improved {doc}`cppcoreguidelines-use-enum-class
@@ -142,12 +149,12 @@ infrastructure are described first, followed by tool-specific sections.
     assignment, such as `*(p = q) = 0`.
 
 - Improved {doc}`misc-redundant-expression
-  <clang-tidy/checks/misc/redundant-expression>` by fixing false positives in
+<clang-tidy/checks/misc/redundant-expression>` by fixing false positives in
   nested expressions involving different macros or a mix of macro and
   non-macro operands.
 
 - Improved {doc}`modernize-return-braced-init-list
-  <clang-tidy/checks/modernize/return-braced-init-list>` check to no longer
+<clang-tidy/checks/modernize/return-braced-init-list>` check to no longer
   rewrite the return value when the constructed type has a
   `std::initializer_list` constructor, as the braced form could select a
   different constructor.
@@ -162,14 +169,14 @@ infrastructure are described first, followed by tool-specific sections.
     invalid option.
 
 - Improved {doc}`readability-named-parameter
-  <clang-tidy/checks/readability/named-parameter>` check by ignoring
+<clang-tidy/checks/readability/named-parameter>` check by ignoring
   standard tag types (e.g. `std::in_place_t`, `std::allocator_arg_t`,
   `std::nothrow_t`, iterator tags, lock tags, etc.) that are used
   exclusively for overload resolution. Added the {option}`IgnoredTypes`
   option to allow customizing the set of ignored types.
 
 - Improved {doc}`readability-use-std-min-max
-  <clang-tidy/checks/readability/use-std-min-max>` check by fixing spurious
+<clang-tidy/checks/readability/use-std-min-max>` check by fixing spurious
   trailing semicolons and lost comments when the `if` body has no braces.
 
 #### Removed checks
