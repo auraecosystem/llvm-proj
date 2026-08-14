@@ -19,6 +19,8 @@
 #include "lldb/ValueObject/ValueObject.h"
 #include "lldb/ValueObject/ValueObjectConstResult.h"
 
+#include "llvm/Support/Error.h"
+
 #include "Plugins/LanguageRuntime/ObjC/ObjCLanguageRuntime.h"
 
 using namespace lldb;
@@ -155,10 +157,13 @@ bool lldb_private::formatters::CFBitVectorSummaryProvider(
   if (error.Fail())
     return false;
   uint64_t num_bytes = count / 8 + ((count & 7) ? 1 : 0);
-  addr_t data_ptr = process_sp->ReadPointerFromMemory(
-      valobj_addr + 2 * ptr_size + 2 * ptr_size, error);
-  if (error.Fail())
+  llvm::Expected<addr_t> data_ptr_or_err = process_sp->ReadPointerFromMemory(
+      valobj_addr + 2 * ptr_size + 2 * ptr_size);
+  if (!data_ptr_or_err) {
+    llvm::consumeError(data_ptr_or_err.takeError());
     return false;
+  }
+  addr_t data_ptr = *data_ptr_or_err;
   // make sure we do not try to read huge amounts of data
   if (num_bytes > 1024)
     num_bytes = 1024;

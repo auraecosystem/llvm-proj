@@ -33,6 +33,7 @@
 #include "lldb/Utility/StreamString.h"
 #include "lldb/ValueObject/ValueObject.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/Error.h"
 #include <optional>
 
 using namespace lldb;
@@ -914,15 +915,16 @@ uint32_t PlatformPOSIX::DoLoadImage(lldb_private::Process *process,
   }
   
   // Read the dlopen token from the return area:
-  lldb::addr_t token = process->ReadPointerFromMemory(return_addr, 
-                                                      utility_error);
-  if (utility_error.Fail()) {
+  llvm::Expected<lldb::addr_t> token_or_err =
+      process->ReadPointerFromMemory(return_addr);
+  if (!token_or_err) {
     error = Status::FromErrorStringWithFormat(
         "dlopen error: could not read the return struct: %s",
-        utility_error.AsCString());
+        llvm::toString(token_or_err.takeError()).c_str());
     return LLDB_INVALID_IMAGE_TOKEN;
   }
-  
+  lldb::addr_t token = *token_or_err;
+
   // The dlopen succeeded!
   if (token != 0x0) {
     if (loaded_image && buffer_addr != 0x0)
@@ -939,15 +941,16 @@ uint32_t PlatformPOSIX::DoLoadImage(lldb_private::Process *process,
     
   // We got an error, lets read in the error string:
   std::string dlopen_error_str;
-  lldb::addr_t error_addr 
-    = process->ReadPointerFromMemory(return_addr + addr_size, utility_error);
-  if (utility_error.Fail()) {
+  llvm::Expected<lldb::addr_t> error_addr_or_err =
+      process->ReadPointerFromMemory(return_addr + addr_size);
+  if (!error_addr_or_err) {
     error = Status::FromErrorStringWithFormat(
         "dlopen error: could not read error string: %s",
-        utility_error.AsCString());
+        llvm::toString(error_addr_or_err.takeError()).c_str());
     return LLDB_INVALID_IMAGE_TOKEN;
   }
-  
+  lldb::addr_t error_addr = *error_addr_or_err;
+
   size_t num_chars = process->ReadCStringFromMemory(error_addr + addr_size, 
                                                     dlopen_error_str, 
                                                     utility_error);

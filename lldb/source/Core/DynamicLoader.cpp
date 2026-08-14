@@ -452,12 +452,13 @@ int64_t DynamicLoader::ReadUnsignedIntWithSizeInBytes(addr_t addr,
 }
 
 addr_t DynamicLoader::ReadPointer(addr_t addr) {
-  Status error;
-  addr_t value = m_process->ReadPointerFromMemory(addr, error);
-  if (error.Fail())
+  llvm::Expected<lldb::addr_t> value_or_err =
+      m_process->ReadPointerFromMemory(addr);
+  if (!value_or_err) {
+    llvm::consumeError(value_or_err.takeError());
     return LLDB_INVALID_ADDRESS;
-  else
-    return value;
+  }
+  return *value_or_err;
 }
 
 void DynamicLoader::LoadOperatingSystemPlugin(bool flush)

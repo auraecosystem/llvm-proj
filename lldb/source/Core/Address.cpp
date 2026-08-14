@@ -40,6 +40,7 @@
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/Error.h"
 #include "llvm/TargetParser/Triple.h"
 
 #include <cstdint>
@@ -767,9 +768,12 @@ bool Address::Dump(Stream *s, ExecutionContextScope *exe_scope, DumpStyle style,
     if (process) {
       addr_t load_addr = GetLoadAddress(target);
       if (load_addr != LLDB_INVALID_ADDRESS) {
-        Status memory_error;
-        addr_t dereferenced_load_addr =
-            process->ReadPointerFromMemory(load_addr, memory_error);
+        addr_t dereferenced_load_addr = LLDB_INVALID_ADDRESS;
+        if (llvm::Expected<lldb::addr_t> dereferenced_load_addr_or_err =
+                process->ReadPointerFromMemory(load_addr))
+          dereferenced_load_addr = *dereferenced_load_addr_or_err;
+        else
+          llvm::consumeError(dereferenced_load_addr_or_err.takeError());
         if (dereferenced_load_addr != LLDB_INVALID_ADDRESS) {
           Address dereferenced_addr;
           if (dereferenced_addr.SetLoadAddress(dereferenced_load_addr,
