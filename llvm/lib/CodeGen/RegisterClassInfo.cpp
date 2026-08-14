@@ -213,7 +213,13 @@ unsigned RegisterClassInfo::computePSetLimit(unsigned Idx) const {
   if (NAllocatableRegs == 0)
     return RegPressureSetLimit;
   unsigned NReserved = RC->getNumRegs() - NAllocatableRegs;
-  return RegPressureSetLimit - TRI->getRegClassWeight(RC).RegWeight * NReserved;
+  unsigned ReservedRegWeight = TRI->getRegClassWeight(RC).RegWeight * NReserved;
+  // The reserved-register adjustment is approximate for overlapping register
+  // sets. Preserve the raw nonzero limit if the adjustment would exhaust it;
+  // zero is used as the uncomputed PSetLimits sentinel.
+  if (ReservedRegWeight >= RegPressureSetLimit)
+    return RegPressureSetLimit;
+  return RegPressureSetLimit - ReservedRegWeight;
 }
 
 INITIALIZE_PASS(MachineRegisterClassInfoWrapperPass,
