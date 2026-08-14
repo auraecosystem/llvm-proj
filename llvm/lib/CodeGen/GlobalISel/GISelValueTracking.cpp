@@ -1400,7 +1400,9 @@ void GISelValueTracking::computeKnownFPClass(Register R,
     KnownFPClass KnownY, KnownX;
     computeKnownFPClass(Y, DemandedElts, InterestedClasses, KnownY, Depth + 1);
     computeKnownFPClass(X, DemandedElts, InterestedClasses, KnownX, Depth + 1);
-    Known = KnownFPClass::atan2(KnownY, KnownX);
+    DenormalMode Mode =
+        MF->getDenormalMode(getFltSemanticForLLT(DstTy.getScalarType()));
+    Known = KnownFPClass::atan2(KnownY, KnownX, Mode);
     break;
   }
   case TargetOpcode::G_FSINH: {
