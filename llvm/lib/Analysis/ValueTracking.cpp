@@ -5562,6 +5562,34 @@ void computeKnownFPClass(const Value *V, const APInt &DemandedElts,
 
       break;
     }
+    case Intrinsic::pow: {
+      if ((InterestedClasses & (fcNan | fcNegative)) == fcNone)
+        break;
+
+      FPClassTest InterestedLHS = fcNone;
+      if (InterestedClasses & fcNan) {
+        // pow may return NaN if one of the arguments is NaN. NaN may also be
+        // produced from a negative, non-zero finite base and a non-integer
+        // exponent.
+        InterestedLHS |= fcNan | fcNegNormal | fcNegSubnormal;
+      }
+      if (InterestedClasses & fcNegative) {
+        // A negative result requires a negative base.
+        InterestedLHS |= fcNegative;
+      }
+
+      KnownFPClass KnownLHS;
+      computeKnownFPClass(II->getArgOperand(0), DemandedElts, InterestedLHS,
+                          KnownLHS, Q, Depth + 1);
+      if (KnownLHS.isUnknown())
+        break;
+
+      KnownFPClass KnownRHS;
+      computeKnownFPClass(II->getArgOperand(1), DemandedElts, fcNan, KnownRHS,
+                          Q, Depth + 1);
+      Known = KnownFPClass::pow(KnownLHS, KnownRHS);
+      break;
+    }
     case Intrinsic::powi: {
       if ((InterestedClasses & (fcNan | fcInf | fcNegative)) == fcNone)
         break;

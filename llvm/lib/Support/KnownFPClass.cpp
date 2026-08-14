@@ -845,6 +845,28 @@ KnownFPClass KnownFPClass::ldexp(const KnownFPClass &KnownSrc,
                ExpBits.getSignedMaxValue(), Flt, Mode);
 }
 
+KnownFPClass KnownFPClass::pow(const KnownFPClass &KnownLHS,
+                               const KnownFPClass &KnownRHS) {
+  KnownFPClass Known;
+
+  // sNaN can only be generated if at least one argument is sNaN.
+  if (KnownLHS.isKnownNever(fcSNan) && KnownRHS.isKnownNever(fcSNan))
+    Known.knownNot(fcSNan);
+
+  // pow may return NaN if one of the arguments is NaN. NaN may be produced from
+  // a non-zero-finite-negative base and a non-integer exponent.
+  if (KnownLHS.isKnownNever(fcNan | fcNegNormal | fcNegSubnormal) &&
+      KnownRHS.isKnownNeverNaN())
+    Known.knownNot(fcNan);
+
+  // A negative result requires both a negative base and an odd integer
+  // exponent. Only normal values can be odd integers.
+  if (KnownLHS.isKnownNever(fcNegative) || KnownRHS.isKnownNever(fcNormal))
+    Known.knownNot(fcNegative);
+
+  return Known;
+}
+
 KnownFPClass KnownFPClass::powi(const KnownFPClass &KnownSrc,
                                 const KnownBits &ExponentKnownBits) {
   KnownFPClass Known;

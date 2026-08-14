@@ -1616,6 +1616,33 @@ void GISelValueTracking::computeKnownFPClass(Register R,
     Known = KnownFPClass::log(KnownSrc, Mode);
     break;
   }
+  case TargetOpcode::G_FPOW: {
+    if ((InterestedClasses & (fcNan | fcNegative)) == fcNone)
+      break;
+
+    FPClassTest InterestedLHS = fcNone;
+    if (InterestedClasses & fcNan) {
+      // pow may return NaN if one of the arguments is NaN. NaN may be produced
+      // from a non-zero-finite-negative base and a non-integer exponent.
+      InterestedLHS |= fcNan | fcNegNormal | fcNegSubnormal;
+    }
+    if (InterestedClasses & fcNegative) {
+      // A negative result requires a negative base.
+      InterestedLHS |= fcNegative;
+    }
+
+    KnownFPClass KnownLHS;
+    computeKnownFPClass(MI.getOperand(1).getReg(), DemandedElts, InterestedLHS,
+                        KnownLHS, Depth + 1);
+    if (KnownLHS.isUnknown())
+      break;
+
+    KnownFPClass KnownRHS;
+    computeKnownFPClass(MI.getOperand(2).getReg(), DemandedElts, fcNan,
+                        KnownRHS, Depth + 1);
+    Known = KnownFPClass::pow(KnownLHS, KnownRHS);
+    break;
+  }
   case TargetOpcode::G_FPOWI: {
     if ((InterestedClasses & (fcNan | fcInf | fcNegative)) == fcNone)
       break;
@@ -2198,6 +2225,7 @@ bool GISelValueTracking::isKnownNeverNaN(Register Val, bool SNaN) {
     case TargetOpcode::G_FLOG:
     case TargetOpcode::G_FLOG2:
     case TargetOpcode::G_FLOG10:
+    case TargetOpcode::G_FPOW:
     case TargetOpcode::G_FPOWI:
     case TargetOpcode::G_FLDEXP:
     case TargetOpcode::G_STRICT_FLDEXP:
