@@ -22,15 +22,21 @@
 #include "GCNSubtarget.h"
 #include "MCTargetDesc/AMDGPUMCTargetDesc.h"
 #include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/MachinePostDominators.h"
 #include "llvm/CodeGen/TargetSchedule.h"
 #include "llvm/Support/BranchProbability.h"
+#include <cstdint>
+#include <optional>
 using namespace llvm;
 
 #define DEBUG_TYPE "si-pre-emit-peephole"
+
+STATISTIC(NumRoundModeWritesRemoved,
+          "Number of redundant s_round_mode writes removed");
 
 namespace {
 
@@ -52,6 +58,7 @@ private:
                              const MachineBasicBlock &From,
                              const MachineBasicBlock &To) const;
   bool removeExeczBranch(MachineInstr &MI, MachineBasicBlock &SrcMBB);
+  bool removeRedundantRoundMode(MachineBasicBlock &SrcMBB) const;
   // Creates a list of packed instructions following an MFMA that are suitable
   // for unpacking.
   void collectUnpackingCandidates(MachineInstr &BeginMI,
@@ -514,6 +521,68 @@ bool SIPreEmitPeephole::removeExeczBranch(MachineInstr &MI,
   return true;
 }
 
+/// Remove writes to the FP round mode that can never be observed: either the
+/// value written is already live in MODE, or a later s_round_mode overwrites
+/// the whole round mode field before anything reads it.
+///
+/// This is a purely intra-block analysis: the round mode on entry to \p MBB is
+/// unknown, and a write that is still live at the end of the block is kept for
+/// the benefit of the successors.
+bool SIPreEmitPeephole::removeRedundantRoundMode(
+    MachineBasicBlock &SrcMBB) const {
+  MachineInstr *PendingWrite = nullptr;
+  std::optional<int64_t> CurrentRoundMode;
+  std::optional<int64_t> RoundModeBeforePendingWrite;
+  bool Changed = false;
+
+  for (MachineInstr &MI : make_early_inc_range(SrcMBB.instrs())) {
+    if (MI.isDebugInstr())
+      continue;
+
+    if (MI.getOpcode() == AMDGPU::S_ROUND_MODE) {
+      int64_t NewRoundMode = MI.getOperand(0).getImm();
+
+      if (PendingWrite && CurrentRoundMode != NewRoundMode) {
+        LLVM_DEBUG(dbgs() << "Removing dead round mode write: "
+                          << *PendingWrite);
+        PendingWrite->eraseFromParent();
+        ++NumRoundModeWritesRemoved;
+        Changed = true;
+        PendingWrite = nullptr;
+        CurrentRoundMode = RoundModeBeforePendingWrite;
+      }
+
+      if (CurrentRoundMode == NewRoundMode) {
+        LLVM_DEBUG(dbgs() << "Removing redundant round mode write: " << MI);
+        MI.eraseFromParent();
+        ++NumRoundModeWritesRemoved;
+        Changed = true;
+        continue;
+      }
+
+      RoundModeBeforePendingWrite = CurrentRoundMode;
+      PendingWrite = &MI;
+      CurrentRoundMode = NewRoundMode;
+      continue;
+    }
+
+    if (!PendingWrite && !CurrentRoundMode)
+      continue;
+
+    if (MI.isCall() || MI.isInlineAsm() ||
+        MI.modifiesRegister(AMDGPU::MODE, TRI)) {
+      PendingWrite = nullptr;
+      CurrentRoundMode.reset();
+      continue;
+    }
+
+    if (MI.readsRegister(AMDGPU::MODE, TRI) || MI.hasUnmodeledSideEffects()) {
+      PendingWrite = nullptr;
+    }
+  }
+  return Changed;
+}
+
 bool SIPreEmitPeephole::canUnpackingClobberRegister(const MachineInstr &MI) {
   unsigned OpCode = MI.getOpcode();
   Register DstReg = MI.getOperand(0).getReg();
@@ -791,6 +860,10 @@ bool SIPreEmitPeephole::run(MachineFunction &MF, MachineLoopInfo *LoopInfo) {
   bool Changed = false;
 
   MF.RenumberBlocks();
+
+  for (MachineBasicBlock &MBB : MF) {
+    Changed |= removeRedundantRoundMode(MBB);
+  }
 
   for (MachineBasicBlock &MBB : MF) {
     MachineBasicBlock::iterator TermI = MBB.getFirstTerminator();
