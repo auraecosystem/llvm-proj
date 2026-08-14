@@ -20,6 +20,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Mangle.h"
 #include "clang/AST/TypeVisitor.h"
+#include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/TargetInfo.h"
@@ -37,6 +38,8 @@
 #include "clang/Interpreter/IncrementalExecutor.h"
 #include "clang/Interpreter/Interpreter.h"
 #include "clang/Interpreter/Value.h"
+#include "clang/Lex/Pragma.h"
+#include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Options/OptionUtils.h"
 #include "clang/Options/Options.h"
@@ -206,6 +209,58 @@ CreateCI(const llvm::opt::ArgStringList &Argv) {
   return std::move(Clang);
 }
 
+// '#pragma clang repl optimize(N)' sets the optimization level (0-3) used to
+// emit modules for input parsed after the pragma.
+struct PragmaReplHandler : public PragmaHandler {
+  Interpreter &Interp;
+
+  PragmaReplHandler(Interpreter &Interp)
+      : PragmaHandler("repl"), Interp(Interp) {}
+
+  void HandlePragma(Preprocessor &PP, PragmaIntroducer Introducer,
+                    Token &FirstToken) override {
+    Token Tok;
+    PP.LexUnexpandedToken(Tok);
+    if (Tok.isNot(tok::identifier) ||
+        !Tok.getIdentifierInfo()->isStr("optimize")) {
+      PP.Diag(Tok.getLocation(), diag::warn_pragma_expected_identifier)
+          << "clang repl";
+      return;
+    }
+
+    PP.LexUnexpandedToken(Tok);
+    if (Tok.isNot(tok::l_paren)) {
+      PP.Diag(Tok.getLocation(), diag::warn_pragma_expected_lparen)
+          << "clang repl optimize";
+      return;
+    }
+
+    PP.LexUnexpandedToken(Tok);
+    uint64_t OptLevel;
+    if (Tok.isNot(tok::numeric_constant) ||
+        !PP.parseSimpleIntegerLiteral(Tok, OptLevel) || OptLevel > 3) {
+      PP.Diag(Tok.getLocation(), diag::warn_pragma_expected_integer)
+          << 0 << 3 << "clang repl optimize";
+      return;
+    }
+
+    if (Tok.isNot(tok::r_paren)) {
+      PP.Diag(Tok.getLocation(), diag::warn_pragma_expected_rparen)
+          << "clang repl optimize";
+      return;
+    }
+
+    PP.LexUnexpandedToken(Tok);
+    if (Tok.isNot(tok::eod)) {
+      PP.Diag(Tok.getLocation(), diag::warn_pragma_extra_tokens_at_eol)
+          << "clang repl optimize";
+      return;
+    }
+
+    Interp.setOptLevel(OptLevel);
+  }
+};
+
 } // anonymous namespace
 
 namespace clang {
@@ -357,6 +412,9 @@ Interpreter::Interpreter(std::unique_ptr<CompilerInstance> Instance,
   if (ErrOut)
     return;
 
+  ReplPragma = std::make_unique<PragmaReplHandler>(*this);
+  CI->getPreprocessor().AddPragmaHandler("clang", ReplPragma.get());
+
   if (Act->getCodeGen()) {
     Act->CacheCodeGenModule();
     // The initial PTU is filled by `-include`/`-include-pch` or by CUDA
@@ -389,6 +447,8 @@ Interpreter::Interpreter(std::unique_ptr<CompilerInstance> Instance,
 }
 
 Interpreter::~Interpreter() {
+  if (ReplPragma)
+    CI->getPreprocessor().RemovePragmaHandler("clang", ReplPragma.get());
   IncrParser.reset();
   Act->FinalizeAction();
   if (DeviceParser)
@@ -517,6 +577,20 @@ llvm::Expected<IncrementalExecutor &> Interpreter::getExecutionEngine() {
   }
 
   return *IncrExecutor.get();
+}
+
+void Interpreter::setOptLevel(unsigned OptLevel) {
+  CodeGenerator *CG = Act->getCodeGen();
+  if (!CG)
+    return;
+
+  CodeGenOptions CGO = getCompilerInstance()->getCodeGenOpts();
+  CGO.OptimizationLevel = OptLevel;
+
+  // The next (empty) module was already staged with the old options; re-stage
+  // it so the new options apply to the next parsed input.
+  std::unique_ptr<llvm::Module> Empty(CG->ReleaseModule());
+  CG->StartModule("incr_module_opt", Empty->getContext(), CGO);
 }
 
 ASTContext &Interpreter::getASTContext() {
