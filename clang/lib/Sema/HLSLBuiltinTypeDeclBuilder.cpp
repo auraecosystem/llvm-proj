@@ -1635,7 +1635,15 @@ BuiltinTypeDeclBuilder::addByteAddressBufferLoadMethods() {
   AddLoads("Load2", AST.getExtVectorType(AST.UnsignedIntTy, 2));
   AddLoads("Load3", AST.getExtVectorType(AST.UnsignedIntTy, 3));
   AddLoads("Load4", AST.getExtVectorType(AST.UnsignedIntTy, 4));
-  AddLoads("Load", AST.DependentTy); // Templated version
+
+  // Templated Load<T>() needs buffer-order-aware handling for matrix T.
+  {
+    IdentifierInfo &II = AST.Idents.get("Load", tok::TokenKind::identifier);
+    DeclarationName Load(&II);
+    addRawBufferTypedLoadFunction(Load);
+    addLoadWithStatusFunction(Load, AST.DependentTy);
+  }
+
   return *this;
 }
 
@@ -1656,7 +1664,13 @@ BuiltinTypeDeclBuilder::addByteAddressBufferStoreMethods() {
   AddStore("Store2", AST.getExtVectorType(AST.UnsignedIntTy, 2));
   AddStore("Store3", AST.getExtVectorType(AST.UnsignedIntTy, 3));
   AddStore("Store4", AST.getExtVectorType(AST.UnsignedIntTy, 4));
-  AddStore("Store", AST.DependentTy); // Templated version
+
+  // Templated Store<T>(); see addByteAddressBufferLoadMethods() above.
+  {
+    IdentifierInfo &II = AST.Idents.get("Store", tok::TokenKind::identifier);
+    DeclarationName Store(&II);
+    addRawBufferTypedStoreFunction(Store);
+  }
 
   return *this;
 }
@@ -2370,6 +2384,54 @@ BuiltinTypeDeclBuilder::addLoadWithStatusFunction(DeclarationName &Name,
                     PH::Handle, PH::_0, PH::_1);
 
   return MMB.finalize();
+}
+
+BuiltinTypeDeclBuilder &
+BuiltinTypeDeclBuilder::addRawBufferTypedLoadFunction(DeclarationName &Name) {
+  assert(!Record->isCompleteDefinition() && "record is already complete");
+  ASTContext &AST = SemaRef.getASTContext();
+  using PH = BuiltinTypeMethodBuilder::PlaceHolder;
+
+  // The empty QualType is a placeholder. The actual return type is set below
+  // once the template parameter is created. This method is always const;
+  // it does not rebind the resource handle.
+  BuiltinTypeMethodBuilder MMB(*this, Name, QualType(), /*IsConst=*/true);
+  QualType ElemTy = MMB.addTemplateTypeParam("element_type");
+  MMB.ReturnTy = ElemTy;
+  QualType AddrSpaceElemTy =
+      AST.getAddrSpaceQualType(ElemTy, LangAS::hlsl_device);
+  QualType ElemPtrTy = AST.getPointerType(AddrSpaceElemTy);
+
+  return MMB.addParam("Index", AST.UnsignedIntTy)
+      .callBuiltin("__builtin_hlsl_resource_getpointer_typed", ElemPtrTy,
+                   PH::Handle, PH::_0, ElemTy)
+      .dereference(PH::LastStmt)
+      .callBuiltin("__builtin_hlsl_maybe_transpose_matrix", ElemTy,
+                   PH::LastStmt, getConstantIntExpr(1))
+      .finalize();
+}
+
+BuiltinTypeDeclBuilder &
+BuiltinTypeDeclBuilder::addRawBufferTypedStoreFunction(DeclarationName &Name) {
+  assert(!Record->isCompleteDefinition() && "record is already complete");
+  ASTContext &AST = SemaRef.getASTContext();
+  using PH = BuiltinTypeMethodBuilder::PlaceHolder;
+
+  BuiltinTypeMethodBuilder MMB(*this, Name, AST.VoidTy, /*IsConst=*/false);
+  QualType ElemTy = MMB.addTemplateTypeParam("element_type");
+  QualType AddrSpaceElemTy =
+      AST.getAddrSpaceQualType(ElemTy, LangAS::hlsl_device);
+  QualType ElemPtrTy = AST.getPointerType(AddrSpaceElemTy);
+
+  return MMB.addParam("Index", AST.UnsignedIntTy)
+      .addParam("Value", ElemTy)
+      .callBuiltin("__builtin_hlsl_maybe_transpose_matrix", ElemTy, PH::_1,
+                   getConstantIntExpr(0))
+      .callBuiltin("__builtin_hlsl_resource_getpointer_typed", ElemPtrTy,
+                   PH::Handle, PH::_0, ElemTy)
+      .dereference(PH::LastStmt)
+      .assign(PH::LastStmt, PH::LastStmt)
+      .finalize();
 }
 
 BuiltinTypeDeclBuilder &BuiltinTypeDeclBuilder::addHandleAccessFunction(

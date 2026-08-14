@@ -135,6 +135,8 @@ public:
                             QualType ReturnTy = QualType());
   BuiltinTypeDeclBuilder &addStoreFunction(DeclarationName &Name, bool IsConst,
                                            QualType ValueType);
+  BuiltinTypeDeclBuilder &addRawBufferTypedLoadFunction(DeclarationName &Name);
+  BuiltinTypeDeclBuilder &addRawBufferTypedStoreFunction(DeclarationName &Name);
   BuiltinTypeDeclBuilder &
   addByteAddressBufferInterlockedMethod(StringRef MethodName, QualType ValueTy,
                                         StringRef BuiltinName);
