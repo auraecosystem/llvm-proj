@@ -905,6 +905,11 @@ Changes in existing checks
   note to suggest materializing the temporary range when iterating over temporary
   range expressions or initializer lists, as reusing them directly could be unsafe.
 
+- Improved :doc:`bugprone-macro-parentheses
+  <clang-tidy/checks/bugprone/macro-parentheses>` check by fixing a false positive 
+  for macro arguments used as the type-name in a C11 ``_Generic`` selection, where 
+  parenthesizing them would be invalid.
+
 Removed checks
 ^^^^^^^^^^^^^^
 
