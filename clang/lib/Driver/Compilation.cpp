@@ -150,8 +150,7 @@ bool Compilation::CleanupFileList(const llvm::opt::ArgStringList &Files,
 }
 
 bool Compilation::CleanupFileMap(const ArgStringMap &Files,
-                                 const JobAction *JA,
-                                 bool IssueErrors) const {
+                                 const JobAction *JA, bool IssueErrors) const {
   bool Success = true;
   for (const auto &File : Files) {
     // If specified, only delete the files associated with the JobAction.
