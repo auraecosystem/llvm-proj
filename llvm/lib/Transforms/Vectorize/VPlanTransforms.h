@@ -308,7 +308,7 @@ struct VPlanTransforms {
   /// possible.
   static void
   replaceSymbolicStrides(VPlan &Plan, PredicatedScalarEvolution &PSE,
-                         const DenseMap<Value *, const SCEV *> &StridesMap,
+                         const MapVector<Value *, const SCEV *> &StridesMap,
                          const VPDominatorTree &VPDT);
 
   /// Drop poison flags from recipes that may generate a poison value that is
