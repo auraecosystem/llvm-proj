@@ -20,6 +20,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/InitializePasses.h"
+#include "llvm/MC/MCSchedule.h"
 #include "llvm/Support/CommandLine.h"
 #include <optional>
 #include <utility>
@@ -37,6 +38,12 @@ static cl::opt<unsigned> CacheLineSize(
     "cache-line-size", cl::init(0), cl::Hidden,
     cl::desc("Use this to override the target cache line size when "
              "specified by the user."));
+
+static cl::opt<int> StoreLoadForwardingConflictCost(
+    "store-load-forwarding-conflict-cost", cl::init(-1), cl::Hidden,
+    cl::desc("Override the per-occurrence cost the SLP vectorizer adds for a "
+             "store-to-load forwarding conflict (negative = use target "
+             "value)."));
 
 static cl::opt<unsigned> MinPageSize(
     "min-page-size", cl::init(0), cl::Hidden,
@@ -881,6 +888,14 @@ unsigned TargetTransformInfo::getCacheLineSize() const {
                                                : TTIImpl->getCacheLineSize();
 }
 
+InstructionCost TargetTransformInfo::getStoreLoadForwardingConflictCost(
+    Type *VecTy, TargetCostKind CostKind) const {
+  // A negative override means "unset"; fall back to the target's value.
+  if (StoreLoadForwardingConflictCost >= 0)
+    return InstructionCost(StoreLoadForwardingConflictCost);
+  return TTIImpl->getStoreLoadForwardingConflictCost(VecTy, CostKind);
+}
+
 std::optional<unsigned>
 TargetTransformInfo::getCacheSize(CacheLevel Level) const {
   return TTIImpl->getCacheSize(Level);
@@ -1584,6 +1599,15 @@ bool TargetTransformInfo::isUniform(const Instruction *I,
 }
 
 TargetTransformInfoImplBase::~TargetTransformInfoImplBase() = default;
+
+InstructionCost TargetTransformInfoImplBase::getStoreLoadForwardingConflictCost(
+    Type *VecTy, TargetTransformInfo::TargetCostKind CostKind) const {
+  // No subtarget scheduling model is available here, so fall back to the same
+  // default store-to-load forwarding penalty the scheduling model uses. Targets
+  // with a real scheduling model go through BasicTTIImpl and use their own
+  // StoreLoadForwardingPenalty instead.
+  return InstructionCost(MCSchedModel::DefaultStoreLoadForwardingPenalty);
+}
 
 TargetIRAnalysis::TargetIRAnalysis() : TTICallback(&getDefaultTTI) {}
 

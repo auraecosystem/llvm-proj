@@ -680,6 +680,12 @@ public:
   }
 
   virtual unsigned getCacheLineSize() const { return 0; }
+
+  // Defined out of line in TargetTransformInfo.cpp so this widely-included
+  // header does not need to pull in llvm/MC/MCSchedule.h just to reference the
+  // default store-to-load forwarding penalty.
+  virtual InstructionCost getStoreLoadForwardingConflictCost(
+      Type *VecTy, TargetTransformInfo::TargetCostKind CostKind) const;
   virtual std::optional<unsigned>
   getCacheSize(TargetTransformInfo::CacheLevel Level) const {
     switch (Level) {
