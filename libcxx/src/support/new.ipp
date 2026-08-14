@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include <__memory/allocate_at_least.h>
 #include <cstddef>
 #include <cstdlib>
 #include <new>
@@ -211,3 +212,69 @@ OVERRIDABLE_FUNCTION void* operator new[](size_t size, std::align_val_t alignmen
   ::operator delete[](ptr, alignment);
 }
 #endif // _LIBCPP_HAS_LIBRARY_ALIGNED_ALLOCATION
+
+#ifdef __APPLE__
+#  include <malloc/malloc.h>
+#elifdef __FreeBSD__
+#  include <malloc_np.h>
+#endif
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+_LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
+
+#if __has_cpp_attribute(gnu::ifunc)
+
+using new_at_least_t         = __allocation_result<void*>(std::size_t);
+using new_at_least_aligned_t = __allocation_result<void*>(std::size_t, std::align_val_t);
+
+new_at_least_t* new_at_least_resolver() {
+  if (std::__is_function_overridden < void*(std::size_t), operator new>()) {
+    return [](std::size_t size) -> __allocation_result<void*> { return {::operator new(size), size}; };
+  } else {
+    return [](std::size_t size) -> __allocation_result<void*> {
+#  ifdef __APPLE__
+      auto good_size = malloc_good_size(size);
+      return {operator_new_impl(good_size), good_size};
+#elifdef __FreeBSD__
+      auto good_size = nallocx(size, 0);
+      return {operator_new_impl(good_size), good_size};
+#  else
+      return {operator_new_impl(size), size};
+#  endif
+    };
+  }
+}
+
+[[gnu::weak, gnu::ifunc("new_at_least_resolver")]] new_at_least_t __new_at_least;
+
+new_at_least_t* new_at_least_aligned_resolver() {
+  if (std::__is_function_overridden < void*(std::size_t), operator new>()) {
+    return [](std::size_t size) -> __allocation_result<void*> { return {::operator new(size), size}; };
+  } else {
+    return [](std::size_t size) -> __allocation_result<void*> {
+#  ifdef __APPLE__
+      auto good_size = malloc_good_size(size);
+      return {operator_new_impl(good_size), good_size};
+#  else
+      return {operator_new_impl(size), size};
+#  endif
+    };
+  }
+}
+
+[[gnu::weak, gnu::ifunc("new_at_least_aligned_resolver")]] new_at_least_aligned_t __new_at_least;
+
+#else
+
+std::__allocation_result<void*> __new_at_least(std::size_t size) { return {::operator new(size), size}; }
+
+#  if _LIBCPP_HAS_LIBRARY_ALIGNED_ALLOCATION
+std::__allocation_result<void*> __new_at_least(std::size_t size, std::align_val_t align) {
+  return {::operator new(size, align), size};
+}
+#  endif
+
+#endif
+
+_LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
+_LIBCPP_END_NAMESPACE_STD
