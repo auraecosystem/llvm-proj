@@ -5766,6 +5766,44 @@ void computeKnownFPClass(const Value *V, const APInt &DemandedElts,
         Known.knownNot(fcSubnormal);
       break;
     }
+    case Intrinsic::not_intrinsic: {
+      // Recognize the libcall directly for functions with no intrinsic
+      // equivalent. TLI validates the declaration's prototype and rejects calls
+      // marked 'nobuiltin'. Do not recognize locally-defined functions.
+      if (!Q.TLI)
+        break;
+      const Function *F = II->getCalledFunction();
+      if (!F || F->hasLocalLinkage())
+        break;
+      LibFunc Func;
+      if (!Q.TLI->getLibFunc(*II, Func))
+        break;
+
+      switch (Func) {
+      case LibFunc_acosh:
+      case LibFunc_acoshf:
+      case LibFunc_acoshl: {
+        KnownFPClass KnownSrc;
+        computeKnownFPClass(II->getArgOperand(0), DemandedElts,
+                            InterestedClasses, KnownSrc, Q, Depth + 1);
+        Known = KnownFPClass::acosh(KnownSrc);
+        break;
+      }
+      case LibFunc_cbrt:
+      case LibFunc_cbrtf:
+      case LibFunc_cbrtl: {
+        KnownFPClass KnownSrc;
+        computeKnownFPClass(II->getArgOperand(0), DemandedElts,
+                            InterestedClasses, KnownSrc, Q, Depth + 1);
+        Known = KnownFPClass::cbrt(KnownSrc);
+        break;
+      }
+      default:
+        break;
+      }
+
+      break;
+    }
     default:
       break;
     }
