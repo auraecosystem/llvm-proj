@@ -6,7 +6,7 @@
 
 __inline __cdecl int printf(char const* const _Format, ...) { return 0; }
 
-// FIXME: that should be diagnosed.
+// expected-error@+1 {{'clang::sycl_external' cannot be applied to a variadic function}}
 [[clang::sycl_external]] int foo(int, ...) { return 0; }
 
 __inline __cdecl int moo() { return 0; }
