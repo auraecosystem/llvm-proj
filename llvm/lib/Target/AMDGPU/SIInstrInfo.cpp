@@ -1156,13 +1156,56 @@ void SIInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
   } else if ((Size % 64 == 0) && RI.hasVGPRs(RC) &&
              (RI.isProperlyAlignedRC(*RC) &&
               (SrcRC == RC || RI.isSGPRClass(SrcRC)))) {
-    // TODO: In 96-bit case, could do a 64-bit mov and then a 32-bit mov.
     if (ST.hasVMovB64Inst()) {
       Opcode = AMDGPU::V_MOV_B64_e32;
       EltSize = 8;
     } else if (ST.hasPkMovB32()) {
       Opcode = AMDGPU::V_PK_MOV_B32;
       EltSize = 8;
+    }
+  }
+
+  // If there is an overlap, we can't kill the super-register on the last
+  // instruction, since it will also kill the components made live by this def.
+  const bool Overlap = RI.regsOverlap(SrcReg, DestReg);
+  const bool CanKillSuperReg = KillSrc && !Overlap;
+
+  if (Size == 96 && ST.hasVMovB64Inst() && RI.hasVGPRs(RC) &&
+      (SrcRC == RC || RI.isSGPRClass(SrcRC))) {
+    unsigned DestIndex = RI.getHWRegIndex(DestReg);
+    unsigned SrcIndex = RI.getHWRegIndex(SrcReg);
+    bool SameParity = (DestIndex % 2) == (SrcIndex % 2);
+
+    if (!ST.needsAlignedVGPRs() || SameParity) {
+      bool WideIsLow = !ST.needsAlignedVGPRs() || DestIndex % 2 == 0;
+      unsigned WideSubIdx = WideIsLow ? AMDGPU::sub0_sub1 : AMDGPU::sub1_sub2;
+      unsigned NarrowSubIdx = WideIsLow ? AMDGPU::sub2 : AMDGPU::sub0;
+
+      Register WideDst = RI.getSubReg(DestReg, WideSubIdx);
+      Register WideSrc = RI.getSubReg(SrcReg, WideSubIdx);
+      Register NarrowDst = RI.getSubReg(DestReg, NarrowSubIdx);
+      Register NarrowSrc = RI.getSubReg(SrcReg, NarrowSubIdx);
+
+      assert(WideDst && WideSrc && NarrowDst && NarrowSrc &&
+             "Failed to find subregs.");
+
+      auto EmitMov = [&](unsigned Opc, Register Dst, Register Src,
+                         bool UseKill) {
+        BuildMI(MBB, MI, DL, get(Opc), Dst)
+            .addReg(Src)
+            .addReg(SrcReg, getKillRegState(UseKill) | RegState::Implicit);
+      };
+
+      bool WideFirst = Forward == WideIsLow;
+      if (WideFirst) {
+        EmitMov(AMDGPU::V_MOV_B64_e32, WideDst, WideSrc, false);
+        EmitMov(AMDGPU::V_MOV_B32_e32, NarrowDst, NarrowSrc, CanKillSuperReg);
+      } else {
+        EmitMov(AMDGPU::V_MOV_B32_e32, NarrowDst, NarrowSrc, false);
+        EmitMov(AMDGPU::V_MOV_B64_e32, WideDst, WideSrc, CanKillSuperReg);
+      }
+
+      return;
     }
   }
 
@@ -1176,11 +1219,6 @@ void SIInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     RS = std::make_unique<RegScavenger>();
 
   ArrayRef<int16_t> SubIndices = RI.getRegSplitParts(RC, EltSize);
-
-  // If there is an overlap, we can't kill the super-register on the last
-  // instruction, since it will also kill the components made live by this def.
-  const bool Overlap = RI.regsOverlap(SrcReg, DestReg);
-  const bool CanKillSuperReg = KillSrc && !Overlap;
 
   for (unsigned Idx = 0; Idx < SubIndices.size(); ++Idx) {
     unsigned SubIdx;
