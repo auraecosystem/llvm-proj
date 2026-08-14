@@ -19699,6 +19699,46 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
       NewFD->setInvalidDecl();
   }
 
+  // Under the Microsoft ABI, fp80 and vector typed fields have native
+  // alignment, even under #pragma pack. This behavior can be overridden by an
+  // explicit packed attribute on the field or struct.
+  if (!InvalidDecl && !NewFD->hasAttr<PackedAttr>() && Record &&
+      !Record->hasAttr<PackedAttr>() &&
+      Context.getTargetInfo().getTriple().isOSWindows() &&
+      Context.getTargetInfo().getTriple().isWindowsMSVCEnvironment()) {
+    auto AddImplicitAlignedAttr = [&]() {
+      TypeInfo TI = Context.getTypeInfo(T);
+      IntegerLiteral *AlignExpr = IntegerLiteral::Create(
+          Context, llvm::APInt(32, TI.Align / Context.getCharWidth()),
+          Context.getIntTypeForBitwidth(32, /*Signed=*/0), SourceLocation());
+      NewFD->addAttr(AlignedAttr::CreateImplicit(
+          Context, /*IsAlignmentExpr=*/true, AlignExpr, SourceRange(),
+          AlignedAttr::GNU_aligned));
+    };
+
+    // Check for x86_fp80 (long double with x87 format)
+    if (const auto *BT = T->getAs<BuiltinType>()) {
+      if (BT->getKind() == BuiltinType::LongDouble &&
+          &Context.getTargetInfo().getLongDoubleFormat() ==
+              &llvm::APFloat::x87DoubleExtended()) {
+        AddImplicitAlignedAttr();
+      }
+    } else if (const auto *VT = T->getAs<VectorType>()) {
+      // Check for standard SIMD vectors where size == alignment (e.g., __m128,
+      // __m256, __m512). Only apply to power-of-2 sized vectors >= 128 bits
+      // (SSE minimum); smaller vectors and non-standard sizes can use reduced
+      // alignment.
+      if (VT->getVectorKind() == VectorKind::Generic) {
+        TypeInfo TI = Context.getTypeInfo(T);
+        // Check if it's a standard SIMD size: power of 2, >= 128 bits
+        if (TI.Width == TI.Align && TI.Width >= 128 &&
+            llvm::isPowerOf2_64(TI.Width)) {
+          AddImplicitAlignedAttr();
+        }
+      }
+    }
+  }
+
   NewFD->setAccess(AS);
   return NewFD;
 }
