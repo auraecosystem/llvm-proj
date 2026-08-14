@@ -51,6 +51,7 @@
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 #include <optional>
+#include <queue>
 
 using namespace llvm;
 
@@ -18140,6 +18141,85 @@ static SDValue combineNarrowableShiftedLoad(SDNode *N, SelectionDAG &DAG) {
                      DAG.getShiftAmountConstant(ShiftAmt, VT, DL));
 }
 
+static SDValue combinePExtNarrowUnsigned(SDNode *N, SelectionDAG &DAG,
+                                         const RISCVSubtarget &Subtarget) {
+  if (!Subtarget.hasStdExtP() || !Subtarget.isRV32())
+    return SDValue();
+
+  using namespace SDPatternMatch;
+
+  EVT VT = N->getValueType(0);
+  SDLoc DL(N);
+
+  APInt ConstMask;
+
+  if (sd_match(N, m_And(m_Add(m_Value(), m_Value()), m_ConstInt(ConstMask)))) {
+    uint64_t ConstMaskVal = ConstMask.getZExtValue();
+    if (ConstMaskVal != 255 && ConstMaskVal != 65535)
+      return SDValue();
+
+    uint64_t OpCode = (ConstMaskVal == 255) ? RISCV::PADD_B : RISCV::PADD_H;
+
+    std::queue<SDNode *> Worklist;
+    Worklist.push(N->getOperand(0).getNode());
+
+    std::vector<SDNode *> Ops;
+    while (!Worklist.empty()) {
+      SDNode *CurNode = Worklist.front();
+      Worklist.pop();
+
+      SDValue N0, N1, N2, N3;
+      SDValue A0, A1;
+      if (sd_match(CurNode, m_Add(m_Add(m_Value(N0), m_Value(N1)),
+                                  m_Add(m_Value(N2), m_Value(N3))))) {
+        Worklist.push(N3.getNode());
+        Worklist.push(N2.getNode());
+        Worklist.push(N1.getNode());
+        Worklist.push(N0.getNode());
+      } else if (sd_match(CurNode, m_Add(m_Add(m_Value(N0), m_Value(N1)),
+                                         m_Node(ISD::AssertZext, m_Value(),
+                                                m_Value())))) {
+        Worklist.push(N1.getNode());
+        Worklist.push(N0.getNode());
+        Worklist.push(CurNode->getOperand(1).getNode());
+      } else if (sd_match(
+                     CurNode,
+                     m_Add(m_Node(ISD::AssertZext, m_Value(A0), m_Value()),
+                           m_Node(ISD::AssertZext, m_Value(A1), m_Value())))) {
+        Worklist.push(CurNode->getOperand(0).getNode());
+        Worklist.push(CurNode->getOperand(1).getNode());
+      } else if (sd_match(CurNode,
+                          m_Node(ISD::AssertZext, m_Value(A0), m_Value()))) {
+        Ops.push_back(A0.getNode());
+      }
+    }
+
+    uint64_t Idx = 0, NumOps = Ops.size();
+    bool IsFirst = true;
+
+    SDValue LastOp;
+    while (Idx < NumOps) {
+      SDNode *Op0 = Ops[Idx++];
+      SDValue PAddNode;
+      if (IsFirst) {
+        SDNode *Op1 = Ops[Idx++];
+        PAddNode = SDValue(DAG.getMachineNode(OpCode, DL, VT, SDValue(Op0, 0),
+                                              SDValue(Op1, 0)),
+                           0);
+        IsFirst = false;
+      } else {
+        PAddNode = SDValue(
+            DAG.getMachineNode(OpCode, DL, VT, LastOp, SDValue(Op0, 0)), 0);
+      }
+      LastOp = PAddNode;
+    }
+
+    return LastOp;
+  }
+
+  return SDValue();
+}
+
 // Combines two comparison operation and logic operation to one selection
 // operation(min, max) and logic operation. Returns new constructed Node if
 // conditions for optimization are satisfied.
@@ -18180,6 +18260,11 @@ static SDValue performANDCombine(SDNode *N,
     return V;
   if (SDValue V = reduceANDOfAtomicLoad(N, DCI))
     return V;
+
+  if (Subtarget.hasStdExtP()) {
+    if (SDValue V = combinePExtNarrowUnsigned(N, DAG, Subtarget))
+      return V;
+  }
 
   if (DCI.isAfterLegalizeDAG())
     if (SDValue V = combineDeMorganOfBoolean(N, DAG))
