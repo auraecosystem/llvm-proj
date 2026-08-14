@@ -69,12 +69,19 @@ struct TypeDependenceScope {
     /// yields an error type.
     Error = 16,
 
+    /// Whether this type contains a placeholder for a type attribute
+    /// awaiting late parsing, e.g. `int *__counted_by(count)` where
+    /// `count` is a later field of the same struct.
+    LateParsedAttr = 32,
+
     None = 0,
-    All = 31,
+    All = 63,
 
     DependentInstantiation = Dependent | Instantiation,
 
-    LLVM_MARK_AS_BITMASK_ENUM(/*LargestValue=*/Error)
+    LargestValue = LateParsedAttr,
+
+    LLVM_MARK_AS_BITMASK_ENUM(/*LargestValue=*/LargestValue)
   };
 };
 using TypeDependence = TypeDependenceScope::TypeDependence;
