@@ -12,6 +12,7 @@
 
 #include "AArch64.h"
 #include "AArch64ExpandImm.h"
+#include "AArch64InstrInfo.h"
 #include "AArch64MachineFunctionInfo.h"
 #include "AArch64TargetMachine.h"
 #include "MCTargetDesc/AArch64AddressingModes.h"
@@ -23,6 +24,7 @@
 #include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
+#include "llvm/Support/AArch64AtomicHints.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/KnownBits.h"
@@ -515,6 +517,10 @@ private:
                                         unsigned Width);
 
   bool SelectCMP_SWAP(SDNode *N);
+
+  AArch64AtomicStoreHint decodeAtomicHintFlags(MachineMemOperand *MMO) const;
+  bool isAtomicSTSHH_KEEP(SDNode *N) const;
+  bool isAtomicSTSHH_STRM(SDNode *N) const;
 
   bool SelectSVEAddSubImm(SDValue N, MVT VT, SDValue &Imm, SDValue &Shift,
                           bool Negate);
@@ -4606,6 +4612,38 @@ bool AArch64DAGToDAGISel::SelectCMP_SWAP(SDNode *N) {
   CurDAG->RemoveDeadNode(N);
 
   return true;
+}
+
+AArch64AtomicStoreHint
+AArch64DAGToDAGISel::decodeAtomicHintFlags(MachineMemOperand *MMO) const {
+  int AtomicHint = -1;
+  const MDNode *MemCacheHint = MMO->getMemCacheHint();
+  if (!MemCacheHint)
+    return AArch64AtomicStoreHint::HINT_NONE;
+
+  for (unsigned I = 0; I + 1 < MemCacheHint->getNumOperands(); I += 2) {
+    const auto *Key = cast<MDString>(MemCacheHint->getOperand(I));
+    StringRef KeyStr = Key->getString();
+    const Metadata *Val = MemCacheHint->getOperand(I + 1).get();
+
+    if (KeyStr != "aarch64.atomic_hint")
+      continue;
+
+    AtomicHint = cast<ConstantInt>(cast<ConstantAsMetadata>(Val)->getValue())
+                     ->getZExtValue();
+  }
+
+  return getAtomicStoreHintFromMD(AtomicHint);
+}
+
+bool AArch64DAGToDAGISel::isAtomicSTSHH_KEEP(SDNode *N) const {
+  return decodeAtomicHintFlags(cast<MemSDNode>(N)->getMemOperand()) ==
+         AArch64AtomicStoreHint::HINT_STSHH_KEEP;
+}
+
+bool AArch64DAGToDAGISel::isAtomicSTSHH_STRM(SDNode *N) const {
+  return decodeAtomicHintFlags(cast<MemSDNode>(N)->getMemOperand()) ==
+         AArch64AtomicStoreHint::HINT_STSHH_STRM;
 }
 
 bool AArch64DAGToDAGISel::SelectSVEAddSubImm(SDValue N, MVT VT, SDValue &Imm,
