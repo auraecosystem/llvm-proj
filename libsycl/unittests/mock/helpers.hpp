@@ -129,6 +129,13 @@ public:
   MOCK_METHOD(ol_result_t, olGetMemInfo,
               (const void *Ptr, ol_mem_info_t PropName, size_t PropSize,
                void *PropValue));
+  MOCK_METHOD(ol_result_t, olMemAllocAligned,
+              (ol_device_handle_t Device, ol_alloc_type_t AllocType,
+               size_t Size, size_t Alignment, void **OutPtr));
+  MOCK_METHOD(ol_result_t, olMemAllocAlignedHost,
+              (ol_device_handle_t Device, size_t Size, size_t Alignment,
+               void **OutPtr));
+  MOCK_METHOD(ol_result_t, olMemFree, (void *Ptr));
 
   ol_result_t makeEmptyStrError(ol_errc_t Code) {
     auto [Iterator, Flag] =
