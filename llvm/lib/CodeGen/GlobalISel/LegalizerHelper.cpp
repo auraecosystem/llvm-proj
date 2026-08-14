@@ -2122,10 +2122,14 @@ LegalizerHelper::LegalizeResult LegalizerHelper::narrowScalar(MachineInstr &MI,
     Observer.changedInstr(MI);
     return Legalized;
   }
-  case TargetOpcode::G_FPTOUI:
-  case TargetOpcode::G_FPTOSI:
   case TargetOpcode::G_FPTOUI_SAT:
   case TargetOpcode::G_FPTOSI_SAT:
+    // A saturating conversion clamps to the bounds of its result type, so it
+    // cannot be performed at a narrower width however small the range of the
+    // source is. lower() expands it and narrows the conversion inside.
+    return UnableToLegalize;
+  case TargetOpcode::G_FPTOUI:
+  case TargetOpcode::G_FPTOSI:
     return narrowScalarFPTOI(MI, TypeIdx, NarrowTy);
   case TargetOpcode::G_FPEXT:
     if (TypeIdx != 0)
@@ -7477,6 +7481,9 @@ LegalizerHelper::narrowScalarFPTOI(MachineInstr &MI, unsigned TypeIdx,
   // If all finite floats fit into the narrowed integer type, we can just swap
   // out the result type. This is practically only useful for conversions from
   // half to at least 16-bits, so just handle the one case.
+  //
+  // This is only valid because out-of-range results are poison here; see the
+  // saturating opcodes in narrowScalar().
   if (SrcTy.getScalarType() != LLT::scalar(16) ||
       NarrowTy.getScalarSizeInBits() < (IsSigned ? 17u : 16u))
     return UnableToLegalize;
