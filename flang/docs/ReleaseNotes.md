@@ -33,6 +33,11 @@ page](https://llvm.org/releases/).
 
 ## Non-comprehensive list of changes in this release
 
+- Change source path in -Rpass remarks (e.g., -Rpass=loop-vectorize) from a
+  (mostly) full path to clang's behavior which is to use the source filename
+  as specified on the command line (except that ./foo.f90 removes the ./
+  prefix).
+
 - The legacy array-value operations (`fir.array_load`, `fir.array_fetch`,
   `fir.array_update`, `fir.array_modify`, `fir.array_access`,
   `fir.array_amend`, `fir.array_merge_store`) have been removed from FIR,
