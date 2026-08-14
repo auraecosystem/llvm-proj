@@ -126,7 +126,8 @@ static CCMangling getCallingConvMangling(const ASTContext &Context,
   }
 }
 
-bool MangleContext::shouldMangleDeclName(const NamedDecl *D) {
+bool MangleContext::shouldMangleDeclName(const NamedDecl *D,
+                                         bool IgnoreAsmLabel) {
   const ASTContext &ASTContext = getASTContext();
 
   CCMangling CC = getCallingConvMangling(ASTContext, D);
@@ -150,7 +151,7 @@ bool MangleContext::shouldMangleDeclName(const NamedDecl *D) {
 
   // Any decl can be declared with __asm("foo") on it, and this takes precedence
   // over all other naming in the .o file.
-  if (D->hasAttr<AsmLabelAttr>())
+  if (!IgnoreAsmLabel && D->hasAttr<AsmLabelAttr>())
     return true;
 
   // Declarations that don't have identifier names always need to be mangled.
@@ -242,13 +243,15 @@ static void emitLLDBAsmLabel(llvm::StringRef label, GlobalDecl GD,
   Out << label.substr(LLDBManglingABI::FunctionLabelPrefix.size());
 }
 
-void MangleContext::mangleName(GlobalDecl GD, raw_ostream &Out) {
+void MangleContext::mangleName(GlobalDecl GD, raw_ostream &Out,
+                               bool IgnoreAsmLabel) {
   const ASTContext &ASTContext = getASTContext();
   const NamedDecl *D = cast<NamedDecl>(GD.getDecl());
 
   // Any decl can be declared with __asm("foo") on it, and this takes precedence
   // over all other naming in the .o file.
-  if (const AsmLabelAttr *ALA = D->getAttr<AsmLabelAttr>()) {
+  if (const AsmLabelAttr *ALA = D->getAttr<AsmLabelAttr>();
+      ALA && !IgnoreAsmLabel) {
     // If we have an asm name, then we use it as the mangling.
 
     // If the label is an alias for an LLVM intrinsic,
