@@ -476,10 +476,10 @@ define <4 x i64> @fold_srem_i64(<4 x i64> %x) {
 ; SSE2-NEXT:    sarq $4, %rdx
 ; SSE2-NEXT:    addq %rax, %rdx
 ; SSE2-NEXT:    leaq (%rdx,%rdx,2), %rax
-; SSE2-NEXT:    shlq $3, %rax
-; SSE2-NEXT:    subq %rax, %rdx
-; SSE2-NEXT:    addq %rcx, %rdx
-; SSE2-NEXT:    movq %rdx, %xmm1
+; SSE2-NEXT:    negq %rax
+; SSE2-NEXT:    leaq (%rdx,%rax,8), %rax
+; SSE2-NEXT:    addq %rcx, %rax
+; SSE2-NEXT:    movq %rax, %xmm1
 ; SSE2-NEXT:    pshufd {{.*#+}} xmm2 = xmm2[2,3,2,3]
 ; SSE2-NEXT:    movq %xmm2, %rcx
 ; SSE2-NEXT:    movabsq $6966426675817289639, %rdx # imm = 0x60ADB826E5E517A7
@@ -521,10 +521,10 @@ define <4 x i64> @fold_srem_i64(<4 x i64> %x) {
 ; SSE4-NEXT:    sarq $4, %rdx
 ; SSE4-NEXT:    addq %rax, %rdx
 ; SSE4-NEXT:    leaq (%rdx,%rdx,2), %rax
-; SSE4-NEXT:    shlq $3, %rax
-; SSE4-NEXT:    subq %rax, %rdx
-; SSE4-NEXT:    addq %rcx, %rdx
-; SSE4-NEXT:    movq %rdx, %xmm1
+; SSE4-NEXT:    negq %rax
+; SSE4-NEXT:    leaq (%rdx,%rax,8), %rax
+; SSE4-NEXT:    addq %rcx, %rax
+; SSE4-NEXT:    movq %rax, %xmm1
 ; SSE4-NEXT:    pextrq $1, %xmm2, %rcx
 ; SSE4-NEXT:    movabsq $6966426675817289639, %rdx # imm = 0x60ADB826E5E517A7
 ; SSE4-NEXT:    movq %rcx, %rax
@@ -564,10 +564,10 @@ define <4 x i64> @fold_srem_i64(<4 x i64> %x) {
 ; AVX1-NEXT:    sarq $4, %rdx
 ; AVX1-NEXT:    addq %rax, %rdx
 ; AVX1-NEXT:    leaq (%rdx,%rdx,2), %rax
-; AVX1-NEXT:    shlq $3, %rax
-; AVX1-NEXT:    subq %rax, %rdx
-; AVX1-NEXT:    addq %rcx, %rdx
-; AVX1-NEXT:    vmovq %rdx, %xmm2
+; AVX1-NEXT:    negq %rax
+; AVX1-NEXT:    leaq (%rdx,%rax,8), %rax
+; AVX1-NEXT:    addq %rcx, %rax
+; AVX1-NEXT:    vmovq %rax, %xmm2
 ; AVX1-NEXT:    vpextrq $1, %xmm1, %rcx
 ; AVX1-NEXT:    movabsq $6966426675817289639, %rdx # imm = 0x60ADB826E5E517A7
 ; AVX1-NEXT:    movq %rcx, %rax

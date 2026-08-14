@@ -3483,8 +3483,14 @@ SDValue DAGCombiner::visitADDLikeCommutative(SDValue N0, SDValue N1,
   SDLoc DL(LocReference);
 
   // fold (add x, shl(0 - y, n)) -> sub(x, shl(y, n))
+  // Skipped once the shift folds have settled if the target would rather keep
+  // the neg+shl+add form because it folds into a scaled-index address (e.g.
+  // x86 LEA). Only after AfterLegalizeDAG: running this fold in the earlier
+  // phases is what exposes y to the shl so it can be reassociated into y's own
+  // computation, which is usually the better deal.
   SDValue Y, N;
-  if (sd_match(N1, m_Shl(m_Neg(m_Value(Y)), m_Value(N))))
+  if (sd_match(N1, m_Shl(m_Neg(m_Value(Y)), m_Value(N))) &&
+      !(Level >= AfterLegalizeDAG && TLI.preferNegShlAddToSubShl(VT, N)))
     return DAG.getNode(ISD::SUB, DL, VT, N0,
                        DAG.getNode(ISD::SHL, DL, VT, Y, N));
 

@@ -60439,6 +60439,39 @@ static SDValue combineSub(SDNode *N, SelectionDAG &DAG,
                                                      /*AllowOpaques*/ false);
   };
 
+  // sub(X, shl(Y, C)) -> add(X, shl(0 - Y, C)) for C in [1,3], so that the
+  // add+shl folds into a single scaled-index LEA. This undoes the generic
+  // (add x, shl(0 - y, n)) -> (sub x, shl(y, n)) canonicalization, which is a
+  // pessimization here; preferNegShlAddToSubShl() turns that fold off for
+  // exactly these shift amounts so the two do not fight.
+  //
+  // Y must die at the shl: NEG is two-address, so if Y is live afterwards (in
+  // particular when Y is X itself, i.e. X - (X << C)) the negate needs its own
+  // MOV first, and the sequence grows to three instructions instead of two.
+  //
+  // X must not be a foldable load either. The rewrite only pays off when the
+  // add turns into an LEA (or folds into a memory operand); if X is a load it
+  // instead folds into the ADD as a memory operand, the shl survives, and the
+  // NEG is added for nothing - same instruction count, one more ALU op.
+  //
+  // Only after AfterLegalizeDAG. Inserting the NEG severs the shl from Y, so
+  // any fold that would have reassociated shl(Y, C) into Y's own computation -
+  // shl(mul(v, 15), 2) into mul(v, 60), or shl(and(srl(v, 2), 15), 3) into
+  // and(shl(v, 1), 120) - is lost, and those are usually the better deal.
+  // Running in the last combine phase means that reassociation has already had
+  // its chance, so what reaches us here is the shl that genuinely survived,
+  // rather than a guess about what the earlier phases were going to do.
+  if (DCI.isAfterLegalizeDAG() && !VT.isVector() &&
+      Op1.getOpcode() == ISD::SHL && Op1.hasOneUse() &&
+      Op1.getOperand(0).hasOneUse() && !isNullConstant(Op0) &&
+      !(Op0.getOpcode() == ISD::LOAD && Op0.hasOneUse()) &&
+      DAG.getTargetLoweringInfo().preferNegShlAddToSubShl(VT,
+                                                          Op1.getOperand(1))) {
+    SDValue Neg = DAG.getNegative(Op1.getOperand(0), DL, VT);
+    SDValue Shl = DAG.getNode(ISD::SHL, DL, VT, Neg, Op1.getOperand(1));
+    return DAG.getNode(ISD::ADD, DL, VT, Op0, Shl);
+  }
+
   // X86 can't encode an immediate LHS of a sub. See if we can push the
   // negation into a preceding instruction. If the RHS of the sub is a XOR with
   // one use and a constant, invert the immediate, saving one register.
@@ -63648,6 +63681,27 @@ SDValue X86TargetLowering::PerformDAGCombine(SDNode *N,
   }
 
   return SDValue();
+}
+
+// (add x, (shl (0 - y), n)) selects to NEG + a single scaled-index LEA when n
+// is 1, 2 or 3. The canonical (sub x, (shl y, n)) needs SHL + SUB, plus a MOV
+// when x is still live because SUB is two-address - so this saves an
+// instruction and two bytes exactly when that MOV is needed, and breaks even
+// otherwise.
+// What the saved MOV is worth varies more than the LEA does. On the newest
+// cores this is neutral rather than negative, and the size win holds.
+bool X86TargetLowering::preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const {
+  // 64-bit mode only. The rewrite is a small win on instruction count but it
+  // perturbs register allocation, and with only six allocatable registers in
+  // 32-bit mode that regularly costs a spill: over 200 modules of LLVM's own
+  // source, i386 came out net larger (29 modules worse against 8 better) even
+  // though the fold itself was still shortening the sequences it fired on.
+  if (!Subtarget.is64Bit())
+    return false;
+  if (VT != MVT::i32 && VT != MVT::i64)
+    return false;
+  auto *C = dyn_cast<ConstantSDNode>(ShAmt);
+  return C && C->getZExtValue() >= 1 && C->getZExtValue() <= 3;
 }
 
 bool X86TargetLowering::preferABDSToABSWithNSW(EVT VT) const {

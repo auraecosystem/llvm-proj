@@ -184,6 +184,8 @@ namespace llvm {
 
     SDValue PerformDAGCombine(SDNode *N, DAGCombinerInfo &DCI) const override;
 
+    bool preferNegShlAddToSubShl(EVT VT, SDValue ShAmt) const override;
+
     bool preferABDSToABSWithNSW(EVT VT) const override;
 
     bool preferSextInRegOfTruncate(EVT TruncVT, EVT VT,
