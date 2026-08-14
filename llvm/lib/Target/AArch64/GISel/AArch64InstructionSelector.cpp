@@ -7923,7 +7923,7 @@ AArch64InstructionSelector::selectExtractHigh(MachineOperand &Root) const {
 
 InstructionSelector::ComplexRendererFns
 AArch64InstructionSelector::selectCVTFixedPointBase(const MachineOperand &Root,
-                                                    unsigned DstElementWidth,
+                                                    unsigned DstElemWidth,
                                                     bool isReciprocal) const {
   if (!Root.isReg())
     return std::nullopt;
@@ -7942,9 +7942,9 @@ AArch64InstructionSelector::selectCVTFixedPointBase(const MachineOperand &Root,
   if (!CstVal)
     return std::nullopt;
 
-  unsigned SrcElementWidth = MRI.getType(Reg).getScalarSizeInBits();
+  unsigned CstElemWidth = MRI.getType(Reg).getScalarSizeInBits();
   APFloat FVal(0.0);
-  switch (SrcElementWidth) {
+  switch (CstElemWidth) {
   case 16:
     FVal = APFloat(APFloat::IEEEhalf(), CstVal->Value);
     break;
@@ -7958,7 +7958,7 @@ AArch64InstructionSelector::selectCVTFixedPointBase(const MachineOperand &Root,
     return std::nullopt;
   };
   if (unsigned FBits =
-          CheckFixedPointOperandConstant(FVal, DstElementWidth, isReciprocal))
+          CheckFixedPointOperandConstant(FVal, DstElemWidth, isReciprocal))
     return {{[=](MachineInstrBuilder &MIB) { MIB.addImm(FBits); }}};
 
   return std::nullopt;

@@ -6868,7 +6868,7 @@ def gi_fixedpoint_xform : GICustomOperandRenderer<"renderFixedPointXForm">,
                               GISDNodeXFormEquiv<fixedpoint_xform>;
 
 def gi_fixedpoint_f16_i32 : GIComplexOperandMatcher<s32, "selectCVTFixedPoint<32>">,
-                            GIComplexPatternEquiv<fixedpoint_f16_i32>;                            
+                            GIComplexPatternEquiv<fixedpoint_f16_i32>;
 def gi_fixedpoint_f16_i64 : GIComplexOperandMatcher<s32, "selectCVTFixedPoint<64>">,
                             GIComplexPatternEquiv<fixedpoint_f16_i64>;
 def gi_fixedpoint_f32_i32 : GIComplexOperandMatcher<s32, "selectCVTFixedPoint<32>">,
