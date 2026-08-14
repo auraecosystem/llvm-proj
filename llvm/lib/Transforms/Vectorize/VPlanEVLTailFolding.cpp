@@ -238,16 +238,14 @@ static VPRecipeBase *optimizeMaskToEVL(VPValue *HeaderMask,
       for (auto [Idx, ExprR] : enumerate(ExpressionRecipes))
         if (auto *EVLR = cast_if_present<VPSingleDefRecipe>(
                 optimizeMaskToEVL(HeaderMask, *ExprR, EVL))) {
-          VPSingleDefRecipe *OrigR = ExpressionRecipes[Idx];
-          EVLR->insertBefore(OrigR);
-          OrigR->replaceAllUsesWith(EVLR);
+          EVLR->insertBefore(ExprR);
+          ExprR->replaceAllUsesWith(EVLR);
+          ExprR->eraseFromParent();
           ExpressionRecipes[Idx] = EVLR;
-          OrigR->eraseFromParent();
         }
 
       auto *NewExpr =
           new VPExpressionRecipe(Expr->getExpressionType(), ExpressionRecipes);
-
       ExpressionRecipes[ExpressionRecipes.size() - 1]->replaceAllUsesWith(
           NewExpr);
       return NewExpr;
