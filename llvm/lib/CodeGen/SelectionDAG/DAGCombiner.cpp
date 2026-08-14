@@ -4718,6 +4718,43 @@ SDValue DAGCombiner::visitSUBSAT(SDNode *N) {
   if (DAG.willNotOverflowSub(IsSigned, N0, N1))
     return DAG.getNode(ISD::SUB, DL, VT, N0, N1);
 
+  // Narrow a vXiN USUBSAT to a smaller type when the LHS is known to fit in
+  // fewer bits. If countMaxActiveBits(N0) <= NarrowBits, OR the upper bits of
+  // N1 with 1s so the narrow sat-sub saturates to zero in those positions.
+  // This allows targets with native narrow USUBSAT (e.g. vpsubusb/vpsubusw)
+  // to avoid emulation with vpmaxu + vsub.
+  if (!IsSigned && VT.isVector() && VT.isSimple()) {
+    unsigned ScalarBits = VT.getScalarSizeInBits();
+    if (ScalarBits > 8) {
+      if (TLI.isOperationLegal(ISD::USUBSAT, VT))
+        return SDValue();
+      KnownBits Known0 = DAG.computeKnownBits(N0);
+      unsigned ActiveBits = Known0.countMaxActiveBits();
+      for(unsigned NarrowBits=8; NarrowBits < ScalarBits; NarrowBits *= 2) {
+        if(ScalarBits%NarrowBits != 0)
+          continue;
+        if(ActiveBits > NarrowBits)
+          continue;
+        unsigned Scale = ScalarBits / NarrowBits;
+        unsigned NumElts = VT.getVectorNumElements() * Scale;
+        MVT NarrowSVT = MVT::getIntegerVT(NarrowBits);
+        MVT NarrowVT = MVT::getVectorVT(NarrowSVT, NumElts);
+
+        if (!TLI.isOperationLegalOrCustom(ISD::USUBSAT, NarrowVT)) 
+          continue;
+        KnownBits Known1 = DAG.computeKnownBits(N1);
+        if (Known1.countMaxActiveBits() <= NarrowBits){
+          SDValue NarrowN0 = DAG.getBitcast(NarrowVT, N0);
+          SDValue NarrowN1 = DAG.getBitcast(NarrowVT, N1);
+          SDValue NarrowSub =
+              DAG.getNode(ISD::USUBSAT, DL, NarrowVT, NarrowN0, NarrowN1);
+          return DAG.getBitcast(VT, NarrowSub);
+        }
+
+      break;
+    }
+  }
+  }
   return SDValue();
 }
 
