@@ -304,11 +304,14 @@ private:
   /// Write .eh_frame_hdr.
   void writeEHFrameHeader();
 
-  /// Disassemble and create function entries for PLT, except for RISC-V .iplt
-  /// which is processed after resolver secondary entries are registered.
+  /// Disassemble and create function entries for PLT. RISC-V .iplt is
+  /// deliberately deferred until resolver secondary entries are registered;
+  /// x86 and AArch64 .iplt sections are processed here as before.
   void disassemblePLT();
 
-  /// Disassemble and create function entries for one PLT \p Section.
+  /// Disassemble and create function entries for one PLT \p Section. Keeping
+  /// the per-section work separate lets the deferred RISC-V .iplt path reuse
+  /// it without processing the other PLT sections twice.
   void disassemblePLTSection(BinarySection &Section, uint64_t EntrySize);
 
   /// Auxiliary function to create .plt BinaryFunction on \p EntryAddres

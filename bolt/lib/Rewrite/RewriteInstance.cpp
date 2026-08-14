@@ -1347,8 +1347,9 @@ void RewriteInstance::discoverFileObjects() {
   // that is a subject to dynamic relocation processing.
   processDynamicRelocations();
 
-  // Process PLT sections. RISC-V .iplt is handled after function boundaries
-  // and resolver secondary entry points have been established.
+  // Process all x86 and AArch64 PLT sections, including .iplt, here. RISC-V
+  // .iplt is deferred until function boundaries and resolver secondary entry
+  // points have been established.
   disassemblePLT();
 
   // See if we missed any functions marked by FDE.
@@ -1386,11 +1387,13 @@ void RewriteInstance::discoverFileObjects() {
   adjustFunctionBoundaries(MarkerSymbols);
   splitUnmarkedTailFunctions(MarkerSymbols);
 
-  // R_RISCV_IRELATIVE addends name resolver entry points. LLD may
-  // canonicalize the only IFUNC symbol to the IPLT entry, leaving the resolver
-  // without a symbol. Function sizes are not final when dynamic relocations
-  // are first read, so record these secondary entries after boundary
-  // adjustment.
+  // This is deliberately RISC-V-only. LLD may canonicalize the only IFUNC
+  // symbol to the IPLT entry, leaving the resolver named only by an
+  // R_RISCV_IRELATIVE addend at a non-zero offset in another function.
+  // Function sizes are not final when dynamic relocations are first read, so
+  // record exact secondary entries after boundary adjustment and only then
+  // process .iplt. x86 and AArch64 .iplt sections were already processed by
+  // disassemblePLT() above and retain their original ordering.
   if (BC->isRISCV()) {
     for (const BinarySection &Section : BC->allocatableSections()) {
       for (const Relocation &Rel : Section.dynamicRelocations()) {
@@ -1410,6 +1413,8 @@ void RewriteInstance::discoverFileObjects() {
     }
 
     if (BinarySection *IPLTSection = getSection(".iplt")) {
+      // Reuse the same per-section machinery as the normal PLT path now that
+      // every interior resolver has an exact secondary-entry symbol.
       const PLTSectionInfo *PLTSI = getPLTSectionInfo(IPLTSection->getName());
       assert(PLTSI && "missing RISC-V .iplt section information");
       disassemblePLTSection(*IPLTSection, PLTSI->EntrySize);
@@ -1910,9 +1915,12 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
     if (!Rel->Addend || !Rel->isIRelative())
       return;
 
-    // IFUNC trampoline without symbol
+    // IFUNC trampoline without symbol. The existing x86 and AArch64 paths
+    // require the resolver to start a BinaryFunction. For RISC-V, deferred
+    // .iplt processing also permits the exact secondary entry registered
+    // above, which getBinaryFunctionAtAddress() does not return.
     BinaryFunction *TargetBF = BC->getBinaryFunctionAtAddress(Rel->Addend);
-    if (!TargetBF)
+    if (!TargetBF && BC->isRISCV())
       TargetBF = BC->getBinaryFunctionContainingAddress(Rel->Addend);
     if (!TargetBF) {
       BC->errs()
@@ -1921,9 +1929,12 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
       return;
     }
 
-    const uint64_t ResolverOffset = Rel->Addend - TargetBF->getAddress();
-    Symbol = ResolverOffset ? TargetBF->addEntryPointAtOffset(ResolverOffset)
-                            : TargetBF->getSymbol();
+    Symbol = TargetBF->getSymbol();
+    if (BC->isRISCV()) {
+      const uint64_t ResolverOffset = Rel->Addend - TargetBF->getAddress();
+      if (ResolverOffset)
+        Symbol = TargetBF->addEntryPointAtOffset(ResolverOffset);
+    }
   }
 
   ErrorOr<BinarySection &> Section = BC->getSectionForAddress(EntryAddress);
@@ -1936,7 +1947,9 @@ void RewriteInstance::createPLTBinaryFunction(uint64_t TargetAddress,
     BF->addAlternativeName(Symbol->getName().str() + "@PLT");
   setPLTSymbol(BF, Symbol->getName());
 
-  if (Rel->isIRelative()) {
+  // Keep RISC-V alias recovery local to the new path so the established x86
+  // and AArch64 PLT naming behavior remains unchanged.
+  if (BC->isRISCV() && Rel->isIRelative()) {
     auto ResolverSyms = FileSymRefs.equal_range(Rel->Addend);
     for (const SymbolRef &AliasSymbol : llvm::make_second_range(
              llvm::make_range(ResolverSyms.first, ResolverSyms.second))) {
@@ -2135,6 +2148,9 @@ void RewriteInstance::disassemblePLT() {
     if (!PLTSI)
       continue;
 
+    // The LLD-generated RISC-V .iplt form handled here may depend on an
+    // unnamed resolver inside another function. x86 and AArch64 .iplt
+    // sections continue through this path.
     if (BC->isRISCV() && Section.getName() == ".iplt")
       continue;
 
@@ -2832,6 +2848,9 @@ bool RewriteInstance::analyzeRelocation(
     // Section symbols are marked as ST_Debug.
     IsSectionRelocation = (cantFail(Symbol.getType()) == SymbolRef::ST_Debug);
     // Check for PLT entry registered with symbol name
+    // LLD may give a defined RISC-V IFUNC symbol the .iplt entry address.
+    // R_RISCV_CALL_PLT must still resolve it through the registered @PLT
+    // BinaryData instead of treating that symbol value as a normal function.
     const bool IsRISCVIFuncPLT =
         BC->isRISCV() && RType == ELF::R_RISCV_CALL_PLT &&
         ELFSymbolRef(Symbol).getELFType() == ELF::STT_GNU_IFUNC;
