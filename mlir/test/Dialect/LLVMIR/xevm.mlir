@@ -145,6 +145,38 @@ func.func @extf_vector() -> vector<8xbf16> {
 }
 
 // -----
+// CHECK-LABEL: func.func @bitcast_shuffle_vector
+func.func @bitcast_shuffle_vector(%arg0: vector<8xi16>) -> vector<4xi32> {
+  // CHECK: xevm.bitcast_shuffle %{{.*}} : (vector<8xi16>) -> vector<4xi32>
+  %0 = xevm.bitcast_shuffle %arg0 : (vector<8xi16>) -> vector<4xi32>
+  return %0 : vector<4xi32>
+}
+
+// -----
+// CHECK-LABEL: func.func @bitcast_shuffle_scalar_to_vector
+func.func @bitcast_shuffle_scalar_to_vector(%arg0: i32) -> vector<4xi8> {
+  // CHECK: xevm.bitcast_shuffle %{{.*}} : (i32) -> vector<4xi8>
+  %0 = xevm.bitcast_shuffle %arg0 : (i32) -> vector<4xi8>
+  return %0 : vector<4xi8>
+}
+
+// -----
+// CHECK-LABEL: func.func @bitcast_shuffle_vector_to_scalar
+func.func @bitcast_shuffle_vector_to_scalar(%arg0: vector<2xf16>) -> i32 {
+  // CHECK: xevm.bitcast_shuffle %{{.*}} : (vector<2xf16>) -> i32
+  %0 = xevm.bitcast_shuffle %arg0 : (vector<2xf16>) -> i32
+  return %0 : i32
+}
+
+// -----
+// CHECK-LABEL: func.func @bitcast_shuffle_bf16
+func.func @bitcast_shuffle_bf16(%arg0: vector<4xbf16>) -> vector<2xi32> {
+  // CHECK: xevm.bitcast_shuffle %{{.*}} : (vector<4xbf16>) -> vector<2xi32>
+  %0 = xevm.bitcast_shuffle %arg0 : (vector<4xbf16>) -> vector<2xi32>
+  return %0 : vector<2xi32>
+}
+
+// -----
 // CHECK-LABEL: func.func @memfence()
 func.func @memfence() {
   // CHECK: xevm.memfence
