@@ -1096,6 +1096,13 @@ getDefaultMapperID(Fortran::lower::AbstractConverter &converter,
 
   std::string mapperIdName =
       typeSpec->name().ToString() + llvm::omp::OmpDefaultMapperName;
+  if (!semantics::IsIsoCType(typeSpec) && !typeSpec->parameters().empty()) {
+    if (auto recordType = mlir::dyn_cast_or_null<fir::RecordType>(
+            converter.genType(*typeSpec)))
+      mapperIdName =
+          Fortran::utils::openmp::getCanonicalDefaultDeclareMapperName(
+              recordType);
+  }
   if (auto *sym = converter.getCurrentScope().FindSymbol(mapperIdName)) {
     mapperIdName =
         converter.mangleName(mapperIdName, sym->GetUltimate().owner());
