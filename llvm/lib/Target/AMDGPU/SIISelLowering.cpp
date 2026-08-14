@@ -1017,14 +1017,17 @@ SITargetLowering::SITargetLowering(const TargetMachine &TM,
   setOperationAction(ISD::INTRINSIC_WO_CHAIN,
                      {MVT::Other, MVT::f32, MVT::v4f32, MVT::i16, MVT::f16,
                       MVT::bf16, MVT::v2i16, MVT::v2f16, MVT::v2bf16, MVT::i128,
-                      MVT::i8},
+                      MVT::i8, MVT::i1, MVT::i4, MVT::v2i1, MVT::v3i16,
+                      MVT::v6i8},
                      Custom);
 
   setOperationAction(ISD::INTRINSIC_W_CHAIN,
                      {MVT::v2f16, MVT::v2i16, MVT::v2bf16, MVT::v3f16,
-                      MVT::v3i16, MVT::v4f16, MVT::v4i16, MVT::v4bf16,
-                      MVT::v8i16, MVT::v8f16, MVT::v8bf16, MVT::Other, MVT::f16,
-                      MVT::i16, MVT::bf16, MVT::i8, MVT::i128},
+                      MVT::v3i16, MVT::v4f16, MVT::v4i16,  MVT::v4bf16,
+                      MVT::v8i16, MVT::v8f16, MVT::v8bf16, MVT::Other,
+                      MVT::f16,   MVT::i16,   MVT::bf16,   MVT::i8,
+                      MVT::i128,  MVT::i1,    MVT::i4,     MVT::v2i1,
+                      MVT::v6i8},
                      Custom);
 
   setOperationAction(ISD::INTRINSIC_VOID,
@@ -8438,53 +8441,15 @@ void SITargetLowering::ReplaceNodeResults(SDNode *N,
       return;
     }
     case Intrinsic::amdgcn_s_buffer_load: {
-      // Lower llvm.amdgcn.s.buffer.load.(i8, u8) intrinsics. First, we generate
-      // s_buffer_load_u8 for signed and unsigned load instructions. Next, DAG
-      // combiner tries to merge the s_buffer_load_u8 with a sext instruction
-      // (performSignExtendInRegCombine()) and it replaces s_buffer_load_u8 with
-      // s_buffer_load_i8.
-      if (!Subtarget->hasScalarSubwordLoads())
-        return;
+      // lowerSBuffer already handles every illegal result type.
       SDValue Op = SDValue(N, 0);
       SDValue Rsrc = Op.getOperand(1);
       SDValue Offset = Op.getOperand(2);
       SDValue CachePolicy = Op.getOperand(3);
       EVT VT = Op.getValueType();
-      assert(VT == MVT::i8 && "Expected 8-bit s_buffer_load intrinsics.\n");
       SDLoc DL(Op);
-      MachineFunction &MF = DAG.getMachineFunction();
-      const DataLayout &DataLayout = DAG.getDataLayout();
-      Align Alignment =
-          DataLayout.getABITypeAlign(VT.getTypeForEVT(*DAG.getContext()));
-      MachineMemOperand *MMO = MF.getMachineMemOperand(
-          MachinePointerInfo(),
-          MachineMemOperand::MOLoad | MachineMemOperand::MODereferenceable |
-              MachineMemOperand::MOInvariant,
-          VT.getStoreSize(), Alignment);
-      SDValue LoadVal;
-      if (!Offset->isDivergent()) {
-        SDValue Ops[] = {DAG.getEntryNode(), // Chain
-                         Rsrc,               // source register
-                         Offset, CachePolicy};
-        SDValue BufferLoad = DAG.getMemIntrinsicNode(
-            AMDGPUISD::SBUFFER_LOAD_UBYTE, DL,
-            DAG.getVTList(MVT::i32, MVT::Other), Ops, VT, MMO);
-        LoadVal = DAG.getNode(ISD::TRUNCATE, DL, VT, BufferLoad);
-      } else {
-        SDValue Ops[] = {
-            DAG.getEntryNode(),                    // Chain
-            Rsrc,                                  // rsrc
-            DAG.getConstant(0, DL, MVT::i32),      // vindex
-            {},                                    // voffset
-            {},                                    // soffset
-            {},                                    // offset
-            CachePolicy,                           // cachepolicy
-            DAG.getTargetConstant(0, DL, MVT::i1), // idxen
-        };
-        setBufferOffsets(Offset, DAG, &Ops[3], Align(4));
-        LoadVal = handleByteShortBufferLoads(DAG, VT, DL, Ops, MMO);
-      }
-      Results.push_back(LoadVal);
+      Results.push_back(lowerSBuffer(VT, VT, DL, DAG.getEntryNode(), Rsrc,
+                                     Offset, CachePolicy, DAG));
       return;
     }
     case Intrinsic::amdgcn_dead: {
@@ -10823,6 +10788,39 @@ SDValue SITargetLowering::lowerSBuffer(EVT VT, EVT MemVT, SDLoc DL,
                                   MemVT.getStoreSize(), Alignment);
   }
 
+  // No SBUFFER_LOAD pattern exists for these widths; a broader
+  // "!isTypeLegal(VT)" check would also swallow i8/i16 and 32-bit-element
+  // vec3 types, which have their own faster lowerings below.
+  auto NeedsCarrierLoad = [](EVT VT) {
+    return VT == MVT::i1 || VT == MVT::i4 || VT == MVT::v2i1 ||
+           VT == MVT::v3i16 || VT == MVT::v6i8 || VT == MVT::i128;
+  };
+  if (NeedsCarrierLoad(VT) && MemVT == VT) {
+    unsigned Bits = VT.getSizeInBits();
+    EVT CarrierVT = Bits <= 32 ? EVT(MVT::i32)
+                               : EVT::getVectorVT(*DAG.getContext(), MVT::i32,
+                                                  divideCeil(Bits, 32));
+    Align CarrierAlign = DAG.getDataLayout().getABITypeAlign(
+        CarrierVT.getTypeForEVT(*DAG.getContext()));
+    MachineMemOperand *CarrierMMO =
+        MF.getMachineMemOperand(MMO->getPointerInfo(), MMO->getFlags(),
+                                CarrierVT.getStoreSize(), CarrierAlign);
+    SDValue CarrierLoad = lowerSBuffer(CarrierVT, CarrierVT, DL, Chain, Rsrc,
+                                       Offset, CachePolicy, DAG, CarrierMMO);
+    EVT CarrierIntVT =
+        EVT::getIntegerVT(*DAG.getContext(), CarrierVT.getSizeInBits());
+    SDValue AsInt = DAG.getNode(ISD::BITCAST, DL, CarrierIntVT, CarrierLoad);
+    EVT NarrowIntVT = EVT::getIntegerVT(*DAG.getContext(), Bits);
+    SDValue Narrow = NarrowIntVT == CarrierIntVT
+                         ? AsInt
+                         : DAG.getNode(ISD::TRUNCATE, DL, NarrowIntVT, AsInt);
+    SDValue Result =
+        VT == NarrowIntVT ? Narrow : DAG.getNode(ISD::BITCAST, DL, VT, Narrow);
+    if (HasChainResult)
+      return DAG.getMergeValues({Result, CarrierLoad.getValue(1)}, DL);
+    return Result;
+  }
+
   if (!Offset->isDivergent()) {
     SDValue Ops[] = {Chain, Rsrc, Offset, CachePolicy};
 
@@ -10846,8 +10844,9 @@ SDValue SITargetLowering::lowerSBuffer(EVT VT, EVT MemVT, SDLoc DL,
     if (MemVT == MVT::i16 && Subtarget->hasScalarSubwordLoads())
       return HandleScalarSubwordLoads(AMDGPUISD::SBUFFER_LOAD_USHORT);
 
-    // Widen vec3 load to vec4.
+    // Widen vec3 load to vec4. Only 32-bit elements have a vec4 pattern.
     if (VT.isVector() && VT.getVectorNumElements() == 3 &&
+        VT.getVectorElementType().getSizeInBits() == 32 &&
         !Subtarget->hasScalarDwordx3Loads()) {
       EVT WidenedVT =
           EVT::getVectorVT(*DAG.getContext(), VT.getVectorElementType(), 4);
